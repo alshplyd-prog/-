@@ -33,18 +33,7 @@ jobs:
           npm run build
           New-Item -ItemType Directory -Force -Path "release" | Out-Null
 
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json -AsHashtable
-          $scripts = @()
-          if ($pkg.ContainsKey("scripts") -and $pkg["scripts"]) {
-            $scripts = @($pkg["scripts"].Keys)
-          }
-
-          if ($scripts -contains "dist") {
-            npm run dist
-          } elseif ($scripts -contains "dist:win") {
-            npm run dist:win
-          } else {
-            $electronMain = @'
+          $electronMain = @'
           const { app, BrowserWindow } = require('electron');
           const path = require('path');
           const fs = require('fs');
@@ -159,34 +148,41 @@ jobs:
             app.quit();
           });
           '@
-            Set-Content -Path "electron-main.cjs" -Value $electronMain -Encoding UTF8
+          Set-Content -Path "electron-main.cjs" -Value $electronMain -Encoding UTF8
 
-            $pkg["name"] = "alkarrar-desktop"
-            $pkg["productName"] = "AlkarrarDesktop"
-            $pkg["version"] = "1.0.0"
-            $pkg["main"] = "electron-main.cjs"
-
-            $pkg["build"] = @{
-              appId = "com.alkarrar.desktop"
-              productName = "AlkarrarDesktop"
-              directories = @{ output = "release" }
-              files = @(
-                "dist/**/*",
-                "electron-main.cjs",
-                "package.json"
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json -AsHashtable
+          $pkg["name"] = "alkarrar-desktop"
+          $pkg["productName"] = "AlkarrarDesktop"
+          $pkg["version"] = "1.0.0"
+          $pkg["main"] = "electron-main.cjs"
+          $pkg["build"] = @{
+            appId = "com.alkarrar.desktop"
+            productName = "AlkarrarDesktop"
+            directories = @{ output = "release" }
+            files = @(
+              "dist/**/*",
+              "electron-main.cjs",
+              "package.json"
+            )
+            asarUnpack = @("dist/**")
+            win = @{
+              target = @(
+                @{ target = "portable"; arch = @("x64") }
               )
-              asarUnpack = @("dist/**")
-              win = @{
-                target = @(
-                  @{ target = "portable"; arch = @("x64") }
-                )
-              }
             }
+          }
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path "package.json" -Encoding UTF8
 
-            $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path "package.json" -Encoding UTF8
-
-            npm install --no-save electron electron-builder
-            .\node_modules\.bin\electron-builder.cmd --win portable --x64 --publish never
+          npm install --no-save electron electron-builder --legacy-peer-deps
+          $ebBin = Join-Path (Get-Location) "node_modules\.bin\electron-builder.cmd"
+          if (Test-Path $ebBin) {
+            & $ebBin --win portable --x64 --publish never
+          } else {
+            Write-Host "electron-builder.cmd not found; building standalone EXE with @yao-pkg/pkg..."
+            npm install --no-save @yao-pkg/pkg
+            $pkgBin = Join-Path (Get-Location) "node_modules\.bin\pkg.cmd"
+            $entry = if (Test-Path "dist\server.cjs") { "dist\server.cjs" } else { "dist\index.js" }
+            & $pkgBin $entry --targets node22-win-x64 --output "release\AlkarrarDesktop.exe"
           }
 
           Write-Host "=== Generated EXE files ==="
