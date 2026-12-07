@@ -5,14 +5,16 @@ echo   Building Al-Karrar Desktop for Windows 10 / 11 (.exe)
 echo ======================================================
 echo.
 
-call npm install
+if exist package-lock.json del /f /q package-lock.json
+
+call npm install --legacy-peer-deps
 if errorlevel 1 (
   echo [ERROR] npm install failed.
   pause
   exit /b 1
 )
 
-call npm install --no-save electron electron-builder
+call npm install --no-save --legacy-peer-deps @rollup/rollup-win32-x64-msvc electron electron-builder
 if errorlevel 1 (
   echo [ERROR] Failed to install Electron packager.
   pause
@@ -26,7 +28,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
-call npx electron-builder --config electron-builder.json --win
+set CSC_IDENTITY_AUTO_DISCOVERY=false
+call node_modules\.bin\electron-builder.cmd --config electron-builder.json --win --x64 --publish never
 if errorlevel 1 (
   echo [ERROR] Windows packaging failed.
   pause

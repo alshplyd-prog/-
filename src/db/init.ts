@@ -735,7 +735,7 @@ export async function initializeDatabaseSchema() {
 }
 
 async function migrateFileDbToPostgres(client: any) {
-  const dataDir = path.join(process.cwd(), 'data');
+  const dataDir = process.env.APP_DATA_DIR || path.join(process.cwd(), 'data');
   if (!fs.existsSync(dataDir)) return;
 
   const readJson = (filename: string) => {

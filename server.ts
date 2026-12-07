@@ -10978,8 +10978,9 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+  const listenHost = process.env.ELECTRON_EMBEDDED === "1" ? "127.0.0.1" : "0.0.0.0";
+  const server = app.listen(PORT, listenHost, () => {
+    console.log(`Server running on http://${listenHost}:${PORT}`);
   });
 
   server.on("error", (err: any) => {

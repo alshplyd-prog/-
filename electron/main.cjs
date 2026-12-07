@@ -4,6 +4,15 @@ const fs = require('fs');
 const http = require('http');
 const net = require('net');
 
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.alkarrar.desktop');
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
+
 let mainWindow = null;
 let serverStarted = false;
 let activePort = Number(process.env.PORT || 3000);
@@ -24,6 +33,14 @@ function writeLog(msg) {
     // ignore
   }
 }
+
+process.on('uncaughtException', (err) => {
+  writeLog(`uncaughtException: ${err && err.stack ? err.stack : String(err)}`);
+});
+
+process.on('unhandledRejection', (reason) => {
+  writeLog(`unhandledRejection: ${reason && reason.stack ? reason.stack : String(reason)}`);
+});
 
 function getFreePort(preferredPort = 3000) {
   return new Promise((resolve) => {
@@ -48,11 +65,19 @@ function resolveDistDir() {
     ? __dirname.replace('app.asar', 'app.asar.unpacked')
     : __dirname;
 
+  let appPathDist = '';
+  try {
+    appPathDist = path.join(app.getAppPath(), 'dist');
+  } catch {
+    // ignore
+  }
+
   const candidates = [
-    path.join(unpackedDir, '../dist'),
     path.join(__dirname, '../dist'),
-    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'dist'),
+    path.join(unpackedDir, '../dist'),
+    appPathDist,
     path.join(process.resourcesPath || '', 'app', 'dist'),
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'dist'),
     path.join(process.cwd(), 'dist'),
   ];
 
@@ -66,6 +91,26 @@ function resolveDistDir() {
     }
   }
   return path.join(__dirname, '../dist');
+}
+
+function resolveIconPath() {
+  const names = process.platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png', 'icon.ico'];
+  const dirs = [
+    __dirname,
+    __dirname.replace('app.asar', 'app.asar.unpacked'),
+    path.join(process.resourcesPath || '', 'app', 'electron'),
+  ];
+  for (const dir of dirs) {
+    for (const name of names) {
+      const p = path.join(dir, name);
+      try {
+        if (fs.existsSync(p)) return p;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return undefined;
 }
 
 function waitForServer(url, retries = 45, delayMs = 300) {
@@ -154,10 +199,7 @@ function buildErrorHtml(errorText) {
 
 async function createWindow() {
   const serverResult = await ensureServerRunning();
-
-  const iconPath = fs.existsSync(path.join(__dirname, 'icon.png'))
-    ? path.join(__dirname, 'icon.png')
-    : path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'icon.png');
+  const iconPath = resolveIconPath();
 
   mainWindow = new BrowserWindow({
     width: 1366,
@@ -168,7 +210,7 @@ async function createWindow() {
     titleBarStyle: 'hidden',
     autoHideMenuBar: true,
     backgroundColor: '#0b2f2d',
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    icon: iconPath,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -224,6 +266,13 @@ async function createWindow() {
   });
 }
 
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
 ipcMain.on('window-minimize', () => {
   if (mainWindow) mainWindow.minimize();
 });
@@ -245,15 +294,17 @@ ipcMain.handle('window-is-maximized', () => {
   return mainWindow ? mainWindow.isMaximized() : false;
 });
 
-app.whenReady().then(() => {
-  createWindow();
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+    createWindow();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
   });
-});
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
