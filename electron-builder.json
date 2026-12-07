@@ -1,0 +1,38 @@
+{
+  "appId": "com.alkarrar.installment.desktop",
+  "productName": "Al-Karrar Installment",
+  "copyright": "Copyright © 2026 Al-Karrar",
+  "directories": {
+    "output": "release-windows"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "public/icon.png",
+    "package.json"
+  ],
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "public/icon.png",
+    "artifactName": "Al-Karrar-Windows-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "تطبيق المندوب - الكرار للتقسيط"
+  }
+}
