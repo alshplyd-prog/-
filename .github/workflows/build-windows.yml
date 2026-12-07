@@ -1,0 +1,42 @@
+name: Build Windows 10 & 11 EXE
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          npm ci || npm install
+          npm install --no-save electron electron-builder
+
+      - name: Build web and Node server bundle
+        run: npm run build
+
+      - name: Package Windows 10 & 11 EXE (Installer + Portable)
+        run: npx electron-builder --config electron-builder.json --win
+
+      - name: Upload Windows EXE Artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Al-Karrar-Windows-10-11-EXE
+          path: |
+            release-windows/*.exe
+            release-windows/*.blockmap

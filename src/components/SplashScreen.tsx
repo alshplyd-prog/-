@@ -101,7 +101,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               <div className="relative w-32 h-32 sm:w-36 sm:h-36 rounded-3xl overflow-hidden shadow-2xl border border-white/20 bg-slate-900 flex items-center justify-center">
                 <img
                   src="/icon.png"
-                  alt="الكرار للموبايل"
+                  alt="نظام الكرار للتقسيط"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
@@ -115,7 +115,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               transition={{ delay: 0.15, duration: 0.4 }}
               className="text-2xl sm:text-3xl font-black text-white tracking-tight mb-2 drop-shadow-md"
             >
-              {isAr ? 'الكرار للتقسيط للموبايل' : 'Al-Karrar Installment'}
+              {isAr ? 'نظام الكرار للتقسيط — سطح المكتب' : 'Al-Karrar Installment Desktop'}
             </motion.h1>
 
             <motion.p

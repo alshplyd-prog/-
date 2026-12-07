@@ -1,14 +1,15 @@
 {
   "id": "/",
-  "name": "الكرار للتقسيط للموبايل",
+  "name": "نظام الكرار للتقسيط - نسخة سطح المكتب",
   "short_name": "الكرار",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#0f172a",
-  "theme_color": "#0d9488",
-  "description": "تطبيق الكرار للتقسيط للموبايل - الحلول المالية وإدارة الأقساط",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#0b2f2d",
+  "theme_color": "#134e4a",
+  "description": "نظام الكرار للتقسيط - نسخة سطح المكتب لويندوز 10 و 11",
   "icons": [
     {
       "src": "/favicon.png",

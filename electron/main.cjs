@@ -62,7 +62,7 @@ async function createWindow() {
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#0b2f2d',
-    icon: path.join(__dirname, '../public/icon.png'),
+    icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

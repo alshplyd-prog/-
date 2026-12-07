@@ -4243,58 +4243,6 @@ export default function App() {
     );
   }
 
-  // Render Local PIN Screen if not unlocked or no rep selected
-  if (!isPinUnlocked || !currentRep) {
-    return (
-      <LoginView
-        reps={reps}
-        lang={lang}
-        onViewSplash={() => setShowSplash(true)}
-        onLogin={async (rep) => {
-          // Save rep locally & update state
-          if (!reps.some((r) => r.id === rep.id || r.name.toLowerCase() === rep.name.toLowerCase())) {
-            try {
-              await addRepToFirestore({
-                name: rep.name,
-                phone: rep.phone || '07800000000',
-                code: rep.code || '1234',
-                role: rep.role || 'rep',
-                canEdit: rep.canEdit !== false,
-                canDelete: Boolean(rep.canDelete),
-                canMoveCustomer: rep.canMoveCustomer !== false,
-                allowedListIds: rep.allowedListIds || ['all'],
-              });
-            } catch (e) {
-              console.warn('Failed to save rep to database:', e);
-            }
-          }
-          const nowIso = new Date().toISOString();
-          const normalizedCode = normalizePin(rep.code);
-          const loggedRep = { ...rep, code: normalizedCode || rep.code, lastSeen: nowIso, isOnline: true };
-          loginTimestampRef.current = Date.now();
-          setCurrentRep(loggedRep);
-          setReps((prev) =>
-            prev.map((r) =>
-              r.id === loggedRep.id || (r.name && r.name.toLowerCase() === loggedRep.name.toLowerCase())
-                ? { ...r, ...loggedRep }
-                : r
-            )
-          );
-          setIsPinUnlocked(true);
-          try {
-            localStorage.setItem('sami_app_pin_unlocked', 'true');
-            sessionStorage.setItem('sami_app_pin_unlocked', 'true');
-            localStorage.setItem(REP_STORAGE_KEY, JSON.stringify(loggedRep));
-            updateLocalCacheItem('reps', loggedRep as any);
-          } catch (e) {
-            // ignore
-          }
-          showToast(isAr ? `تم تسجيل الدخول بنجاح، أهلاً بك ${rep.name}` : `Welcome ${rep.name}`);
-        }}
-      />
-    );
-  }
-
   const handleLockApp = async () => {
     if (currentRep?.id) {
       void markRepOffline(currentRep.id);
@@ -4308,6 +4256,71 @@ export default function App() {
     }
     showToast(isAr ? 'تم قفل التطبيق وتسجيل الخروج' : 'App locked');
   };
+
+  // Render Local PIN Screen if not unlocked or no rep selected
+  if (!isPinUnlocked || !currentRep) {
+    return (
+      <WindowsDesktopFrame
+        lang={lang}
+        onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+        activeTab={activeTab}
+        isSidebarOpen={isDesktopSidebarOpen}
+        onToggleSidebar={handleToggleDesktopSidebar}
+        onLockApp={handleLockApp}
+        hideSidebarToggle
+        isSyncing={isSyncing}
+        syncError={syncError}
+        pendingCount={pendingCount}
+      >
+        <LoginView
+          reps={reps}
+          lang={lang}
+          onViewSplash={() => setShowSplash(true)}
+          onLogin={async (rep) => {
+            // Save rep locally & update state
+            if (!reps.some((r) => r.id === rep.id || r.name.toLowerCase() === rep.name.toLowerCase())) {
+              try {
+                await addRepToFirestore({
+                  name: rep.name,
+                  phone: rep.phone || '07800000000',
+                  code: rep.code || '1234',
+                  role: rep.role || 'rep',
+                  canEdit: rep.canEdit !== false,
+                  canDelete: Boolean(rep.canDelete),
+                  canMoveCustomer: rep.canMoveCustomer !== false,
+                  allowedListIds: rep.allowedListIds || ['all'],
+                });
+              } catch (e) {
+                console.warn('Failed to save rep to database:', e);
+              }
+            }
+            const nowIso = new Date().toISOString();
+            const normalizedCode = normalizePin(rep.code);
+            const loggedRep = { ...rep, code: normalizedCode || rep.code, lastSeen: nowIso, isOnline: true };
+            loginTimestampRef.current = Date.now();
+            setCurrentRep(loggedRep);
+            setReps((prev) =>
+              prev.map((r) =>
+                r.id === loggedRep.id || (r.name && r.name.toLowerCase() === loggedRep.name.toLowerCase())
+                  ? { ...r, ...loggedRep }
+                  : r
+              )
+            );
+            setIsPinUnlocked(true);
+            try {
+              localStorage.setItem('sami_app_pin_unlocked', 'true');
+              sessionStorage.setItem('sami_app_pin_unlocked', 'true');
+              localStorage.setItem(REP_STORAGE_KEY, JSON.stringify(loggedRep));
+              updateLocalCacheItem('reps', loggedRep as any);
+            } catch (e) {
+              // ignore
+            }
+            showToast(isAr ? `تم تسجيل الدخول بنجاح، أهلاً بك ${rep.name}` : `Welcome ${rep.name}`);
+          }}
+        />
+      </WindowsDesktopFrame>
+    );
+  }
 
   return (
     <WindowsDesktopFrame

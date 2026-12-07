@@ -273,10 +273,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-4 relative overflow-hidden dir-rtl">
+    <div className="h-full overflow-y-auto bg-slate-900 text-slate-100 flex items-center justify-center p-4 relative dir-rtl">
       {/* Background Decorative Blur Gradients */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-teal-600/20 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-emerald-600/20 rounded-full blur-3xl pointer-events-none" />
 
       <div className="w-full max-w-md relative z-10">
         {/* Logo Branding */}
@@ -290,7 +290,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
             >
               <img
                 src="/app-logo.jpg"
-                alt="الكرار للتقسيط للموبايل"
+                alt="نظام الكرار للتقسيط"
                 referrerPolicy="no-referrer"
                 className="w-24 h-24 rounded-3xl object-cover shadow-2xl border-2 border-teal-500/40 p-0.5 bg-slate-800 group-hover:border-teal-400 transition-colors"
                 onError={(e) => {
@@ -302,15 +302,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin, reps, lang, onVie
               />
               <span className="absolute -bottom-2 px-2 py-0.5 rounded-full bg-teal-500/90 text-slate-950 font-black text-[10px] shadow-md flex items-center gap-1 left-1/2 -translate-x-1/2 whitespace-nowrap">
                 <Sparkles className="w-2.5 h-2.5" />
-                {isAr ? 'افتتاحية التطبيق' : 'Splash'}
+                {isAr ? 'افتتاحية البرنامج' : 'Splash'}
               </span>
             </button>
           </div>
           <h1 className="text-2xl font-black text-white tracking-wide mb-1">
-            {isAr ? 'الكرار للتقسيط للموبايل' : 'Al-Karrar Installment'}
+            {isAr ? 'نظام الكرار للتقسيط — سطح المكتب' : 'Al-Karrar Installment Desktop'}
           </h1>
           <p className="text-xs text-teal-300 font-bold tracking-wider uppercase mb-0.5">
-            Taqseetak Financial Solutions
+            Windows 10 / 11 Desktop Edition
           </p>
           <p className="text-xs text-slate-400 font-medium">
             {isAr ? 'تسجيل الدخول للنظام (المدير والمندوبين)' : 'Manager & Sales Representative Login'}

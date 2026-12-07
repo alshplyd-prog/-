@@ -11,10 +11,18 @@ import {
   WifiOff,
   RefreshCw,
   Globe,
-  Maximize2
+  Maximize2,
+  Download,
+  Laptop,
+  CheckCircle2
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { ActiveTab, Language } from '../types';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 interface WindowsDesktopFrameProps {
   children: React.ReactNode;
@@ -24,6 +32,7 @@ interface WindowsDesktopFrameProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
   onLockApp: () => void;
+  hideSidebarToggle?: boolean;
   repName?: string;
   displayedCustomersCount?: number;
   isSyncing?: boolean;
@@ -39,6 +48,7 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
   isSidebarOpen,
   onToggleSidebar,
   onLockApp,
+  hideSidebarToggle = false,
   repName,
   displayedCustomersCount = 0,
   isSyncing = false,
@@ -49,10 +59,34 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
   const isNativeMobile = Capacitor.isNativePlatform();
   const [isMaximized, setIsMaximized] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isWindowsPackageModalOpen, setIsWindowsPackageModalOpen] = useState(false);
+  const [isStandaloneDesktop, setIsStandaloneDesktop] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const checkStandalone = () => {
+      const standaloneMatch =
+        Boolean(window.electronAPI) ||
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        window.matchMedia?.('(display-mode: window-controls-overlay)')?.matches;
+      setIsStandaloneDesktop(Boolean(standaloneMatch));
+    };
+    checkStandalone();
+
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    };
   }, []);
 
   useEffect(() => {
@@ -68,7 +102,9 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
       window.electronAPI.minimize();
       return;
     }
-    onToggleSidebar();
+    if (!hideSidebarToggle) {
+      onToggleSidebar();
+    }
   };
 
   const handleMaximize = async () => {
@@ -107,7 +143,58 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
     onLockApp();
   };
 
+  const handleInstallWindowsPWA = async () => {
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    const result = await deferredPrompt.userChoice;
+    if (result.outcome === 'accepted') {
+      setDeferredPrompt(null);
+      setIsWindowsPackageModalOpen(false);
+    }
+  };
+
+  const handleDownloadWindowsLauncher = () => {
+    const appOrigin = window.location.origin;
+    const batContent = [
+      '@echo off',
+      'chcp 65001 >nul',
+      'title Al-Karrar Installment - Windows 10/11 Desktop',
+      `set "APP_URL=${appOrigin}"`,
+      '',
+      'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (',
+      '  start "" "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" --app="%APP_URL%" --window-size=1366,840',
+      '  exit /b 0',
+      ')',
+      'if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" (',
+      '  start "" "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" --app="%APP_URL%" --window-size=1366,840',
+      '  exit /b 0',
+      ')',
+      'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
+      '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" --app="%APP_URL%" --window-size=1366,840',
+      '  exit /b 0',
+      ')',
+      'if exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" (',
+      '  start "" "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" --app="%APP_URL%" --window-size=1366,840',
+      '  exit /b 0',
+      ')',
+      'start "" "%APP_URL%"',
+    ].join('\r\n');
+
+    const blob = new Blob([batContent], { type: 'application/x-bat;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Al-Karrar-Windows-10-11-Launcher.bat';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const activeSectionLabel = (() => {
+    if (hideSidebarToggle) {
+      return isAr ? 'شاشة الدخول — نظام سطح المكتب' : 'Sign In — Desktop';
+    }
     switch (activeTab) {
       case 'home':
       case 'customers':
@@ -138,7 +225,10 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0b2f2d] text-slate-800 dark:text-slate-100 select-none sm:select-auto" dir={isAr ? 'rtl' : 'ltr'}>
+    <div
+      className="h-screen w-screen overflow-hidden flex flex-col bg-[#0b2f2d] text-slate-800 dark:text-slate-100 select-none sm:select-auto"
+      dir={isAr ? 'rtl' : 'ltr'}
+    >
       {/* Windows 10 / 11 Fluent Title Bar */}
       <header
         className="h-10 shrink-0 bg-gradient-to-l from-[#0c3532] via-[#134e4a] to-[#0f3f3c] text-white border-b border-teal-700/80 flex items-center justify-between px-2 sm:px-3 shadow-sm z-50"
@@ -149,29 +239,31 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
           className="flex items-center gap-2 min-w-0"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            className="p-1.5 rounded-lg bg-teal-900/70 hover:bg-teal-700/80 border border-teal-600/60 text-teal-100 transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-black shrink-0"
-            title={
-              isSidebarOpen
-                ? isAr
-                  ? 'طي القائمة الجانبية'
-                  : 'Collapse Sidebar'
-                : isAr
-                ? 'فتح القائمة الجانبية'
-                : 'Expand Sidebar'
-            }
-          >
-            {isSidebarOpen ? (
-              <PanelRightClose className="w-4 h-4 text-teal-200" />
-            ) : (
-              <PanelRightOpen className="w-4 h-4 text-teal-200" />
-            )}
-            <span className="hidden md:inline text-[11px]">
-              {isSidebarOpen ? (isAr ? 'طي القائمة' : 'Fold') : isAr ? 'فتح القائمة' : 'Unfold'}
-            </span>
-          </button>
+          {!hideSidebarToggle && (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              className="p-1.5 rounded-lg bg-teal-900/70 hover:bg-teal-700/80 border border-teal-600/60 text-teal-100 transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-black shrink-0"
+              title={
+                isSidebarOpen
+                  ? isAr
+                    ? 'طي القائمة الجانبية'
+                    : 'Collapse Sidebar'
+                  : isAr
+                  ? 'فتح القائمة الجانبية'
+                  : 'Expand Sidebar'
+              }
+            >
+              {isSidebarOpen ? (
+                <PanelRightClose className="w-4 h-4 text-teal-200" />
+              ) : (
+                <PanelRightOpen className="w-4 h-4 text-teal-200" />
+              )}
+              <span className="hidden md:inline text-[11px]">
+                {isSidebarOpen ? (isAr ? 'طي القائمة' : 'Fold') : isAr ? 'فتح القائمة' : 'Unfold'}
+              </span>
+            </button>
+          )}
 
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-6 h-6 rounded-md bg-teal-800 border border-teal-500/60 overflow-hidden flex items-center justify-center shrink-0">
@@ -194,16 +286,28 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
           </div>
         </div>
 
-        {/* Left side (End in RTL): Language + Windows 11/10 Caption Buttons */}
+        {/* Left side (End in RTL): Windows Install/Package + Language + Windows 11/10 Caption Buttons */}
         <div
           className="flex items-center gap-1 shrink-0"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
+          {!isStandaloneDesktop && (
+            <button
+              type="button"
+              onClick={() => setIsWindowsPackageModalOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-500 border border-teal-400/60 text-[10px] font-black text-white cursor-pointer transition-colors mx-0.5 shadow-2xs"
+              title={isAr ? 'تغليف وتثبيت البرنامج على ويندوز 10 و 11' : 'Install / Package for Windows 10 & 11'}
+            >
+              <Download className="w-3 h-3" />
+              <span className="hidden sm:inline">{isAr ? 'تثبيت لويندوز 10/11' : 'Windows App'}</span>
+            </button>
+          )}
+
           {onToggleLang && (
             <button
               type="button"
               onClick={onToggleLang}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-teal-900/60 hover:bg-teal-700/70 border border-teal-700/70 text-[10px] font-black text-teal-100 cursor-pointer transition-colors mx-1"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-teal-900/60 hover:bg-teal-700/70 border border-teal-700/70 text-[10px] font-black text-teal-100 cursor-pointer transition-colors mx-0.5"
               title={isAr ? 'تبديل اللغة' : 'Switch Language'}
             >
               <Globe className="w-3 h-3 text-teal-200" />
@@ -228,7 +332,13 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
             className="w-9 h-7 rounded-md hover:bg-white/15 active:bg-white/25 flex items-center justify-center text-teal-100 transition-colors cursor-pointer"
             title={isMaximized ? (isAr ? 'استعادة الحجم' : 'Restore') : isAr ? 'تكبير النافذة' : 'Maximize'}
           >
-            {isMaximized ? <Copy className="w-3.5 h-3.5" /> : window.electronAPI ? <Square className="w-3 h-3" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {isMaximized ? (
+              <Copy className="w-3.5 h-3.5" />
+            ) : window.electronAPI ? (
+              <Square className="w-3 h-3" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
           </button>
 
           {/* Windows Close / Lock */}
@@ -255,10 +365,14 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
             <span className="w-2 h-2 rounded-full bg-teal-400 shrink-0" />
             <span className="truncate">{activeSectionLabel}</span>
           </span>
-          <span className="hidden sm:inline text-teal-600">|</span>
-          <span className="hidden sm:inline text-teal-200/90 shrink-0">
-            {isAr ? `الزبائن المعروضون: ${displayedCustomersCount}` : `Clients shown: ${displayedCustomersCount}`}
-          </span>
+          {!hideSidebarToggle && (
+            <>
+              <span className="hidden sm:inline text-teal-600">|</span>
+              <span className="hidden sm:inline text-teal-200/90 shrink-0">
+                {isAr ? `الزبائن المعروضون: ${displayedCustomersCount}` : `Clients shown: ${displayedCustomersCount}`}
+              </span>
+            </>
+          )}
           {repName && (
             <>
               <span className="hidden md:inline text-teal-600">|</span>
@@ -300,6 +414,80 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
           </div>
         </div>
       </footer>
+
+      {/* Windows 10 / 11 Desktop Install & Packaging Modal */}
+      {isWindowsPackageModalOpen && (
+        <div
+          className="fixed inset-0 z-[110] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 dir-rtl"
+          onClick={() => setIsWindowsPackageModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#0e3936] text-white border-2 border-teal-600 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 bg-[#134e4a] border-b border-teal-700 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-teal-800 border border-teal-500/60 text-teal-100">
+                  <Laptop className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black">
+                    {isAr ? 'تثبيت وتشغيل البرنامج على ويندوز 10 و 11' : 'Windows 10 / 11 Desktop Setup'}
+                  </h3>
+                  <p className="text-[11px] text-teal-200/80 font-bold">
+                    {isAr ? 'بدون APK — نسخة سطح مكتب مستقلة بالكامل' : 'Standalone Windows Desktop Application'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsWindowsPackageModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-teal-800 text-teal-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs">
+              {deferredPrompt && (
+                <button
+                  type="button"
+                  onClick={handleInstallWindowsPWA}
+                  className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black flex items-center justify-center gap-2 shadow-md cursor-pointer transition-colors"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{isAr ? 'تثبيت مباشر في قائمة ابدأ وسطح المكتب (Windows 10/11)' : 'Install Directly to Windows Start Menu'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleDownloadWindowsLauncher}
+                className="w-full py-2.5 px-3 rounded-xl bg-[#134e4a] hover:bg-teal-700 border-2 border-teal-500 text-white font-black flex items-center justify-center gap-2 shadow-md cursor-pointer transition-colors"
+              >
+                <Download className="w-4 h-4 text-teal-200" />
+                <span>{isAr ? 'تحميل مشغّل ويندوز المباشر (Al-Karrar-Windows-Launcher.bat)' : 'Download Instant Windows Launcher (.bat)'}</span>
+              </button>
+
+              <div className="p-3 rounded-xl bg-[#092826] border border-teal-800 space-y-1.5 text-[11px] text-teal-100/90 leading-relaxed">
+                <div className="font-black text-teal-200">
+                  {isAr ? 'لإنتاج ملف التنصيب الكامل (.exe) على ويندوز 10 و 11:' : 'To generate the full offline .exe installer:'}
+                </div>
+                <p>
+                  {isAr
+                    ? '1. من داخل مجلد المشروع على ويندوز، شغّل الملف build-windows.bat لإنتاج ملف التثبيت Al-Karrar-Windows-10-11.exe والنسخة المحمولة داخل مجلد release-windows.'
+                    : '1. Double-click build-windows.bat on Windows 10/11 to generate the NSIS .exe installer & portable .exe inside release-windows.'}
+                </p>
+                <p>
+                  {isAr
+                    ? '2. أو عبر GitHub Actions (تم استبدال ملف APK بملف build-windows.yml لبناء نسخة ويندوز EXE تلقائياً عند الرفع).'
+                    : '2. Or push to GitHub: .github/workflows/build-windows.yml automatically builds the Windows 10/11 .exe artifact.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
