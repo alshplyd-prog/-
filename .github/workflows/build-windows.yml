@@ -1,10 +1,8 @@
-name: Build Windows 10 & 11 EXE
+name: Build Windows Desktop App
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -19,24 +17,28 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
-      - name: Install dependencies
+      - name: Clean lockfile and install dependencies for Windows
+        shell: pwsh
         run: |
-          npm ci || npm install
-          npm install --no-save electron electron-builder
+          if (Test-Path package-lock.json) { Remove-Item package-lock.json -Force }
+          npm install
+          npm install --no-save @rollup/rollup-win32-x64-msvc
 
       - name: Build web and Node server bundle
         run: npm run build
 
-      - name: Package Windows 10 & 11 EXE (Installer + Portable)
-        run: npx electron-builder --config electron-builder.json --win
+      - name: Package Windows 10/11 EXE Installer - Portable
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Upload Windows EXE Artifacts
-        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Al-Karrar-Windows-10-11-EXE
+          name: windows-desktop-installer
           path: |
-            release-windows/*.exe
-            release-windows/*.blockmap
+            dist/*.exe
+            release/*.exe
+            out/**/*.exe
+          if-no-files-found: warn
