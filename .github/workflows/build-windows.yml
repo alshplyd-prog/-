@@ -16,7 +16,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Clean lockfile and install dependencies for Windows
         shell: pwsh
@@ -38,16 +38,12 @@ jobs:
 
           if ($scripts -contains "dist") {
             npm run dist
-            exit 0
           } elseif ($scripts -contains "dist:win") {
             npm run dist:win
-            exit 0
           } elseif ($scripts -contains "electron:build") {
             npm run electron:build
-            exit 0
-          }
-
-          $electronMain = @'
+          } else {
+            $electronMain = @'
           const { app, BrowserWindow } = require('electron');
           const path = require('path');
           const { spawn } = require('child_process');
@@ -82,33 +78,37 @@ jobs:
             if (process.platform !== 'darwin') app.quit();
           });
           '@
-          Set-Content -Path "electron-main.cjs" -Value $electronMain -Encoding UTF8
+            Set-Content -Path "electron-main.cjs" -Value $electronMain -Encoding UTF8
 
-          $pkg.main = "electron-main.cjs"
-          if (-not $pkg.name) { $pkg.name = "alkarrar-desktop" }
-          if (-not $pkg.productName) { $pkg.productName = "Alkarrar Desktop" }
-          $pkg.build = @{
-            appId = "com.alkarrar.desktop"
-            productName = $pkg.productName
-            directories = @{ output = "release" }
-            files = @("dist/**/*", "electron-main.cjs", "package.json")
-            win = @{
-              target = @(
-                @{ target = "nsis"; arch = @("x64") },
-                @{ target = "portable"; arch = @("x64") }
-              )
+            $pkg.main = "electron-main.cjs"
+            if (-not $pkg.name) { $pkg.name = "alkarrar-desktop" }
+            if (-not $pkg.productName) { $pkg.productName = "Alkarrar Desktop" }
+            $pkg.build = @{
+              appId = "com.alkarrar.desktop"
+              productName = $pkg.productName
+              directories = @{ output = "release" }
+              files = @("dist/**/*", "electron-main.cjs", "package.json")
+              win = @{
+                target = @(
+                  @{ target = "nsis"; arch = @("x64") },
+                  @{ target = "portable"; arch = @("x64") }
+                )
+              }
             }
+            $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path "package.json" -Encoding UTF8
+
+            npm install --no-save electron electron-builder
+            npx electron-builder --win --x64 --publish never
           }
-          $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path "package.json" -Encoding UTF8
 
-          npm install --no-save electron electron-builder
-          npx electron-builder --win --x64
+          Write-Host "=== Generated build files ==="
+          Get-ChildItem -Path . -Include *.exe,*.zip,*.msi -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
 
-      - name: Upload Windows EXE Artifacts
+      - name: Upload Windows Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-desktop-installer
+          name: windows-desktop-build
           path: |
-            release/*.exe
-            dist/*.exe
+            release/**
+            dist/**
           if-no-files-found: warn
