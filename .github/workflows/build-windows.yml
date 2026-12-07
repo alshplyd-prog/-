@@ -42,4 +42,4 @@ jobs:
           name: windows-desktop-installer
           path: |
             release/*.exe
-          if-no-files-found: warn
+          if-no-files-found: ignore
