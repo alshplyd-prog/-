@@ -30,9 +30,9 @@ jobs:
 
       - name: Package Windows 10/11 EXE Installer - Portable
         shell: pwsh
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $scripts = $pkg.scripts.PSObject.Properties.Name
 
@@ -40,75 +40,24 @@ jobs:
             npm run dist
           } elseif ($scripts -contains "dist:win") {
             npm run dist:win
-          } elseif ($scripts -contains "electron:build") {
-            npm run electron:build
+          } elseif ($scripts -contains "package") {
+            npm run package
           } else {
-            $electronMain = @'
-          const { app, BrowserWindow } = require('electron');
-          const path = require('path');
-          const { spawn } = require('child_process');
-
-          const port = process.env.PORT || 3001;
-          process.env.PORT = String(port);
-
-          let serverProc = null;
-          const serverEntry = path.join(__dirname, 'dist', 'server.cjs');
-          if (require('fs').existsSync(serverEntry)) {
-            serverProc = spawn(process.execPath, [serverEntry], {
-              env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(port) },
-              stdio: 'inherit'
-            });
-          }
-
-          function createWindow() {
-            const win = new BrowserWindow({
-              width: 1280,
-              height: 820,
-              webPreferences: { nodeIntegration: false, contextIsolation: true }
-            });
-            win.loadURL(`http://127.0.0.1:${port}`);
-          }
-
-          app.whenReady().then(() => {
-            setTimeout(createWindow, 1200);
-          });
-
-          app.on('window-all-closed', () => {
-            if (serverProc) serverProc.kill();
-            if (process.platform !== 'darwin') app.quit();
-          });
-          '@
-            Set-Content -Path "electron-main.cjs" -Value $electronMain -Encoding UTF8
-
-            $pkg.main = "electron-main.cjs"
-            if (-not $pkg.name) { $pkg.name = "alkarrar-desktop" }
-            if (-not $pkg.productName) { $pkg.productName = "Alkarrar Desktop" }
-            $pkg.build = @{
-              appId = "com.alkarrar.desktop"
-              productName = $pkg.productName
-              directories = @{ output = "release" }
-              files = @("dist/**/*", "electron-main.cjs", "package.json")
-              win = @{
-                target = @(
-                  @{ target = "nsis"; arch = @("x64") },
-                  @{ target = "portable"; arch = @("x64") }
-                )
-              }
-            }
-            $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path "package.json" -Encoding UTF8
-
-            npm install --no-save electron electron-builder
-            npx electron-builder --win --x64 --publish never
+            npm install --no-save @yao-pkg/pkg
+            $pkgPath = Join-Path (Get-Location) "node_modules\.bin\pkg.cmd"
+            $entry = if (Test-Path "dist\server.cjs") { "dist\server.cjs" } else { "dist\index.js" }
+            & $pkgPath $entry --targets node22-win-x64 --output "release\Alkarrar-Desktop-Portable.exe"
           }
 
           Write-Host "=== Generated build files ==="
-          Get-ChildItem -Path . -Include *.exe,*.zip,*.msi -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
+          Get-ChildItem -Path "release","dist" -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
 
-      - name: Upload Windows Build Artifacts
+      - name: Upload Windows EXE Artifacts
         uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: windows-desktop-build
+          name: windows-desktop-installer
           path: |
-            release/**
-            dist/**
+            release/*.exe
+            dist/*.exe
           if-no-files-found: warn
