@@ -1,5 +1,7 @@
 {
-  "name": "react-example",
+  "name": "alkarrar-desktop",
+  "productName": "Alkarrar Desktop",
+  "description": "Alkarrar Desktop Application for Windows 10 & 11",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -8,7 +10,9 @@
     "dev": "tsx server.ts",
     "build": "node scripts/bundle_initial_snapshot.cjs && vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
-    "electron:build": "npm run build && electron-builder --config electron-builder.json --win",
+    "dist": "npm run build && electron-builder --config electron-builder.json --win --publish never",
+    "dist:win": "npm run dist",
+    "electron:build": "npm run dist",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

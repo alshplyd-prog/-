@@ -3,7 +3,9 @@ import path from 'path';
 
 const isNode = typeof process !== 'undefined' && process.versions != null && process.versions.node != null;
 
-const DATA_DIR = isNode && typeof process.cwd === 'function' ? path.join(process.cwd(), 'data') : '';
+const DATA_DIR = isNode
+  ? (process.env.APP_DATA_DIR || (typeof process.cwd === 'function' ? path.join(process.cwd(), 'data') : ''))
+  : '';
 
 if (isNode && fs.existsSync && !fs.existsSync(DATA_DIR)) {
   try {

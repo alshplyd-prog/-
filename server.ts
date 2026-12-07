@@ -1,8 +1,7 @@
 import dotenv from "dotenv";
-dotenv.config({ override: true });
+dotenv.config({ override: process.env.ELECTRON_EMBEDDED !== "1" });
 import express from "express";
 import path from "path";
-import { createServer as createViteServer } from "vite";
 import { fileDb } from "./src/db/fileDb.ts";
 import { executePg, executePgStrict, hasPgEnvConfigured, isConnectionLevelError, isPgConfigured, probePgConnection } from "./src/db/dbExecutor.ts";
 import { initializeDatabaseSchema } from "./src/db/init.ts";
@@ -1226,8 +1225,9 @@ let vapidKeys = {
   privateKey: process.env.VAPID_PRIVATE_KEY || '',
 };
 
-const VAPID_KEY_FILE = path.join(process.cwd(), 'data', 'vapid_keys.json');
-const PUSH_SUBS_FILE = path.join(process.cwd(), 'data', 'push_subscriptions.json');
+const SERVER_DATA_DIR = process.env.APP_DATA_DIR || path.join(process.cwd(), 'data');
+const VAPID_KEY_FILE = path.join(SERVER_DATA_DIR, 'vapid_keys.json');
+const PUSH_SUBS_FILE = path.join(SERVER_DATA_DIR, 'push_subscriptions.json');
 
 async function initVapidKeys() {
   try {
@@ -1591,7 +1591,7 @@ export async function broadcastPushNotification(options: {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Seed fileDb from initial_snapshot.json if contracts are missing, empty, or only demo contracts
   try {
@@ -1601,8 +1601,14 @@ async function startServer() {
       (existingContracts.length <= 2 &&
         existingContracts.every((c: any) => c?.id === "contract-1" || c?.id === "contract-2"));
     if (isOnlyDemoOrEmpty) {
-      const snapPath = path.join(process.cwd(), "public", "initial_snapshot.json");
-      if (fs.existsSync(snapPath)) {
+      const candidateSnaps = [
+        process.env.APP_DIST_DIR ? path.join(process.env.APP_DIST_DIR, "initial_snapshot.json") : "",
+        path.join(__dirname, "initial_snapshot.json"),
+        path.join(process.cwd(), "dist", "initial_snapshot.json"),
+        path.join(process.cwd(), "public", "initial_snapshot.json"),
+      ].filter(Boolean);
+      const snapPath = candidateSnaps.find((p) => fs.existsSync(p));
+      if (snapPath && fs.existsSync(snapPath)) {
         const snapData = JSON.parse(fs.readFileSync(snapPath, "utf-8"));
         if (snapData) {
           if (Array.isArray(snapData.contracts) && snapData.contracts.length > 0) {
@@ -10949,13 +10955,23 @@ async function startServer() {
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const vitePkg = "vite";
+    const { createServer: createViteServer } = await import(vitePkg);
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
+    const candidateDistPaths = [
+      process.env.APP_DIST_DIR,
+      __dirname,
+      path.join(__dirname, "dist"),
+      path.join(process.cwd(), "dist"),
+    ].filter(Boolean) as string[];
+    const distPath =
+      candidateDistPaths.find((p) => fs.existsSync(path.join(p, "index.html"))) ||
+      path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
@@ -10968,8 +10984,10 @@ async function startServer() {
 
   server.on("error", (err: any) => {
     if (err.code === "EADDRINUSE") {
-      console.warn(`Port ${PORT} in use, exiting cleanly for supervisor restart.`);
-      process.exit(1);
+      console.warn(`Port ${PORT} in use.`);
+      if (process.env.ELECTRON_EMBEDDED !== "1") {
+        process.exit(1);
+      }
     } else {
       console.error("Server error:", err);
     }

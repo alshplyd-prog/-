@@ -18,134 +18,22 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Clean lockfile and install dependencies for Windows
+      - name: Install dependencies for Windows
         shell: pwsh
         run: |
           if (Test-Path package-lock.json) { Remove-Item package-lock.json -Force }
           npm install
-          npm install --no-save @rollup/rollup-win32-x64-msvc
+          npm install --no-save @rollup/rollup-win32-x64-msvc electron electron-builder
 
-      - name: Build web and Node server bundle
-        run: npm run build
-
-      - name: Package Windows 10/11 EXE Installer - Portable
+      - name: Build web, server bundle, and Windows 10/11 EXE (Installer + Portable)
         shell: pwsh
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
-          New-Item -ItemType Directory -Force -Path "release" | Out-Null
-
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json -AsHashtable
-          $scripts = @()
-          if ($pkg.ContainsKey("scripts") -and $pkg["scripts"]) {
-            $scripts = @($pkg["scripts"].Keys)
-          }
-
-          if ($scripts -contains "dist") {
-            npm run dist
-          } elseif ($scripts -contains "dist:win") {
-            npm run dist:win
-          } else {
-            $electronMain = @'
-          const { app, BrowserWindow } = require('electron');
-          const path = require('path');
-          const fs = require('fs');
-          const { spawn } = require('child_process');
-
-          const port = Number(process.env.PORT || 3001);
-          process.env.PORT = String(port);
-          process.env.NODE_ENV = process.env.NODE_ENV || 'production';
-
-          let serverProc = null;
-          const serverEntry = path.join(__dirname, 'dist', 'server.cjs');
-
-          if (fs.existsSync(serverEntry)) {
-            serverProc = spawn(process.execPath, [serverEntry], {
-              env: {
-                ...process.env,
-                ELECTRON_RUN_AS_NODE: '1',
-                PORT: String(port),
-                NODE_ENV: 'production'
-              },
-              stdio: 'ignore',
-              windowsHide: true
-            });
-          }
-
-          let mainWindow = null;
-
-          function createWindow() {
-            mainWindow = new BrowserWindow({
-              width: 1280,
-              height: 820,
-              show: false,
-              webPreferences: {
-                nodeIntegration: false,
-                contextIsolation: true
-              }
-            });
-
-            mainWindow.loadURL(`http://127.0.0.1:${port}`).catch(() => {
-              setTimeout(() => {
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                  mainWindow.loadURL(`http://127.0.0.1:${port}`).catch(() => {});
-                }
-              }, 1500);
-            });
-
-            mainWindow.once('ready-to-show', () => {
-              mainWindow.show();
-            });
-
-            mainWindow.on('closed', () => {
-              mainWindow = null;
-            });
-          }
-
-          app.whenReady().then(() => {
-            setTimeout(createWindow, 1000);
-          });
-
-          app.on('window-all-closed', () => {
-            if (serverProc && !serverProc.killed) {
-              try { serverProc.kill(); } catch (_) {}
-            }
-            app.quit();
-          });
-          '@
-            Set-Content -Path "electron-main.cjs" -Value $electronMain -Encoding UTF8
-
-            $pkg["main"] = "electron-main.cjs"
-            if (-not $pkg["name"]) { $pkg["name"] = "alkarrar-desktop" }
-            if (-not $pkg["productName"]) { $pkg["productName"] = "Alkarrar Desktop" }
-            if (-not $pkg["version"]) { $pkg["version"] = "1.0.0" }
-            if (-not $pkg["description"]) { $pkg["description"] = "Alkarrar Desktop Application" }
-
-            $pkg["build"] = @{
-              appId = "com.alkarrar.desktop"
-              productName = $pkg["productName"]
-              directories = @{ output = "release" }
-              files = @(
-                "dist/**/*",
-                "electron-main.cjs",
-                "package.json"
-              )
-              asarUnpack = @("dist/**")
-              win = @{
-                target = @(
-                  @{ target = "portable"; arch = @("x64") }
-                )
-              }
-            }
-
-            $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path "package.json" -Encoding UTF8
-
-            npm install --no-save electron electron-builder
-            .\node_modules\.bin\electron-builder.cmd --win portable --x64 --publish never
-          }
-
+          npm run build
+          npx electron-builder --config electron-builder.json --win --publish never
           Write-Host "=== Generated EXE files ==="
-          Get-ChildItem -Path "release","dist" -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
+          Get-ChildItem -Path "release" -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
 
       - name: Upload Windows EXE Artifacts
         uses: actions/upload-artifact@v4
@@ -154,5 +42,4 @@ jobs:
           name: windows-desktop-installer
           path: |
             release/*.exe
-            dist/*.exe
           if-no-files-found: warn

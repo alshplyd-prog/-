@@ -1,10 +1,15 @@
 {
-  "appId": "com.alkarrar.installment.desktop",
-  "productName": "Al-Karrar Installment",
+  "appId": "com.alkarrar.desktop",
+  "productName": "Alkarrar Desktop",
   "copyright": "Copyright © 2026 Al-Karrar",
   "directories": {
-    "output": "release-windows"
+    "output": "release"
   },
+  "asar": true,
+  "asarUnpack": [
+    "dist/**",
+    "electron/**"
+  ],
   "files": [
     "dist/**/*",
     "electron/**/*",
@@ -16,16 +21,16 @@
   "win": {
     "target": [
       {
-        "target": "nsis",
+        "target": "portable",
         "arch": ["x64"]
       },
       {
-        "target": "portable",
+        "target": "nsis",
         "arch": ["x64"]
       }
     ],
     "icon": "electron/icon.ico",
-    "artifactName": "Al-Karrar-Windows-10-11-${version}-${arch}.${ext}"
+    "artifactName": "Alkarrar-Desktop-${version}-${arch}-${target}.${ext}"
   },
   "nsis": {
     "oneClick": false,
@@ -34,6 +39,6 @@
     "createStartMenuShortcut": true,
     "installerIcon": "electron/icon.ico",
     "uninstallerIcon": "electron/icon.ico",
-    "shortcutName": "نظام الكرار للتقسيط - سطح المكتب"
+    "shortcutName": "Alkarrar Desktop"
   }
 }

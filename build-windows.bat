@@ -34,6 +34,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo [SUCCESS] Windows 10/11 installer & portable EXE generated in: release-windows\
-explorer release-windows
+echo [SUCCESS] Windows 10/11 installer & portable EXE generated in: release\
+explorer release
 pause
