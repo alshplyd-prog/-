@@ -1662,6 +1662,12 @@ async function startServer() {
           if (Array.isArray(snapData.employees) && snapData.employees.length > 0) {
             fileDb.setAll("employees", snapData.employees);
           }
+          if (Array.isArray(snapData.fundTransactions) && snapData.fundTransactions.length > 0 && (fileDb.get("fund_transactions") || []).length === 0) {
+            fileDb.setAll("fund_transactions", snapData.fundTransactions);
+          }
+          if (Array.isArray(snapData.employeeTransactions) && snapData.employeeTransactions.length > 0 && (fileDb.get("employee_transactions") || []).length === 0) {
+            fileDb.setAll("employee_transactions", snapData.employeeTransactions);
+          }
         }
       }
     }

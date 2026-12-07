@@ -143,7 +143,18 @@ async function ensureServerRunning() {
   const port = await getFreePort(Number(process.env.PORT || 3000));
   activePort = port;
   const distDir = resolveDistDir();
-  const serverEntry = path.join(distDir, 'server.cjs');
+  const serverCandidates = [
+    path.join(__dirname, '../dist/server.cjs'),
+    path.join(distDir, 'server.cjs'),
+    path.join(process.cwd(), 'dist', 'server.cjs'),
+  ];
+  const serverEntry = serverCandidates.find((p) => {
+    try {
+      return fs.existsSync(p);
+    } catch {
+      return false;
+    }
+  }) || path.join(__dirname, '../dist/server.cjs');
 
   let dataDir;
   try {

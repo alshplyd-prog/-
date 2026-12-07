@@ -24,6 +24,8 @@ try {
   const reps = readFileSafe('reps.json');
   const inventory = readFileSafe('inventory_items.json');
   const employees = readFileSafe('employees.json');
+  const fundTransactions = readFileSafe('fund_transactions.json');
+  const employeeTransactions = readFileSafe('employee_transactions.json');
 
   const outPath = path.join(publicDir, 'initial_snapshot.json');
   const isDemoOrEmpty =
@@ -52,6 +54,8 @@ try {
     reps,
     inventory,
     employees,
+    fundTransactions,
+    employeeTransactions,
   };
 
   if (!fs.existsSync(publicDir)) {

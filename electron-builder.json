@@ -5,7 +5,17 @@
   "directories": {
     "output": "release"
   },
-  "asar": false,
+  "asar": true,
+  "asarUnpack": [
+    "dist/index.html",
+    "dist/assets/**",
+    "dist/*.json",
+    "dist/*.jpg",
+    "dist/*.png",
+    "dist/*.svg",
+    "dist/sw.js",
+    "electron/icon.*"
+  ],
   "files": [
     "dist/**/*",
     "electron/**/*",
@@ -50,9 +60,10 @@
       }
     ],
     "icon": "electron/icon.ico",
-    "artifactName": "Alkarrar-Desktop-${version}-${arch}-${target}.${ext}"
+    "artifactName": "Alkarrar-Desktop-${version}-${arch}.${ext}"
   },
   "nsis": {
+    "artifactName": "Alkarrar-Desktop-${version}-${arch}-Setup.${ext}",
     "oneClick": false,
     "perMachine": false,
     "allowElevation": true,
@@ -63,5 +74,8 @@
     "installerIcon": "electron/icon.ico",
     "uninstallerIcon": "electron/icon.ico",
     "shortcutName": "Alkarrar Desktop"
+  },
+  "portable": {
+    "artifactName": "Alkarrar-Desktop-${version}-${arch}-Portable.${ext}"
   }
 }

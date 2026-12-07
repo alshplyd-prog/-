@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-dotenv.config({ override: true });
+dotenv.config({ override: process.env.ELECTRON_EMBEDDED !== '1' });
 import os from 'os';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
