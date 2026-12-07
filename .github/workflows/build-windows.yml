@@ -38,26 +38,77 @@ jobs:
 
           if ($scripts -contains "dist") {
             npm run dist
+            exit 0
           } elseif ($scripts -contains "dist:win") {
             npm run dist:win
+            exit 0
           } elseif ($scripts -contains "electron:build") {
             npm run electron:build
-          } elseif ($scripts -contains "package") {
-            npm run package
-          } elseif ($scripts -contains "make") {
-            npm run make
-          } else {
-            Write-Host "No packaging script found in package.json; running fallback electron-builder/pkg..."
-            npx --yes electron-builder --win --x64
+            exit 0
           }
+
+          $electronMain = @'
+          const { app, BrowserWindow } = require('electron');
+          const path = require('path');
+          const { spawn } = require('child_process');
+
+          const port = process.env.PORT || 3001;
+          process.env.PORT = String(port);
+
+          let serverProc = null;
+          const serverEntry = path.join(__dirname, 'dist', 'server.cjs');
+          if (require('fs').existsSync(serverEntry)) {
+            serverProc = spawn(process.execPath, [serverEntry], {
+              env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(port) },
+              stdio: 'inherit'
+            });
+          }
+
+          function createWindow() {
+            const win = new BrowserWindow({
+              width: 1280,
+              height: 820,
+              webPreferences: { nodeIntegration: false, contextIsolation: true }
+            });
+            win.loadURL(`http://127.0.0.1:${port}`);
+          }
+
+          app.whenReady().then(() => {
+            setTimeout(createWindow, 1200);
+          });
+
+          app.on('window-all-closed', () => {
+            if (serverProc) serverProc.kill();
+            if (process.platform !== 'darwin') app.quit();
+          });
+          '@
+          Set-Content -Path "electron-main.cjs" -Value $electronMain -Encoding UTF8
+
+          $pkg.main = "electron-main.cjs"
+          if (-not $pkg.name) { $pkg.name = "alkarrar-desktop" }
+          if (-not $pkg.productName) { $pkg.productName = "Alkarrar Desktop" }
+          $pkg.build = @{
+            appId = "com.alkarrar.desktop"
+            productName = $pkg.productName
+            directories = @{ output = "release" }
+            files = @("dist/**/*", "electron-main.cjs", "package.json")
+            win = @{
+              target = @(
+                @{ target = "nsis"; arch = @("x64") },
+                @{ target = "portable"; arch = @("x64") }
+              )
+            }
+          }
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path "package.json" -Encoding UTF8
+
+          npm install --no-save electron electron-builder
+          npx electron-builder --win --x64
 
       - name: Upload Windows EXE Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-desktop-installer
           path: |
-            dist/*.exe
-            dist/**/*.exe
             release/*.exe
-            out/**/*.exe
+            dist/*.exe
           if-no-files-found: warn
