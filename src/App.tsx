@@ -3,7 +3,6 @@ import {
   Plus,
   Users,
   Boxes,
-  UserPlus,
   History,
   ChevronLeft,
   ChevronRight,
@@ -14,7 +13,6 @@ import {
   Upload,
   PackagePlus,
   Wallet,
-  FolderKanban,
   Building2,
   HandCoins,
   ListFilter,
@@ -48,7 +46,6 @@ import { getLocalDateString, playNotificationSound, showBrowserNotification, isA
 import { initCapacitorPush, registerWebPushSubscription, requestExternalNotificationPermission, isExternalNotificationEnabled } from './lib/capacitorPush';
 import { INITIAL_CONTRACTS, DEFAULT_REPS, INITIAL_FUNDS, INITIAL_CUSTOMER_LISTS, INITIAL_EMPLOYEES } from './data/initialContracts';
 import { HeaderAndStats } from './components/HeaderAndStats';
-import { ContractCard } from './components/ContractCard';
 import { ContractDetailsModal } from './components/ContractDetailsModal';
 import { ContractFormModal } from './components/ContractFormModal';
 import { InventoryView } from './components/InventoryView';
@@ -74,7 +71,7 @@ import { AddAppointmentModal } from './components/AddAppointmentModal';
 import { AppointmentsBoxModal } from './components/AppointmentsBoxModal';
 import { CustomerMapsModal } from './components/CustomerMapsModal';
 import { precacheMapTilesForLocations } from './lib/offlineTileLayer';
-import { CalendarClock, MapPinned, MapPin, LocateFixed, FileSpreadsheet } from 'lucide-react';
+import { CalendarClock, MapPinned, Trash2, ArrowRightLeft, X, MoreVertical } from 'lucide-react';
 import { PrinterSettingsModal } from './components/PrinterSettingsModal';
 import { BackgroundSyncModal } from './components/BackgroundSyncModal';
 import { ServerQueriesModal } from './components/ServerQueriesModal';
@@ -82,6 +79,7 @@ import { DesktopSidebar } from './components/DesktopSidebar';
 import { WindowsDesktopFrame } from './components/WindowsDesktopFrame';
 import { ImportExcelModal } from './components/ImportExcelModal';
 import type { ParsedImportRow } from './lib/excelImportHelper';
+import { exportToExcelFile } from './lib/excelExportHelper';
 import { executeBackAction, hasActiveBackHandlers } from './lib/backButtonManager';
 import { silentAutoPrintReceipt, directPrintReceipt, openThermalPrintWindow, printOrQueueInvoice, processPrintQueue, getSavedPrinterConfig, ThermalReceiptData, Platform } from './lib/bluetoothPrinter';
 import { Capacitor } from '@capacitor/core';
@@ -328,7 +326,23 @@ export default function App() {
       return next;
     });
   }, []);
-  const [customerHorizontalLayout, setCustomerHorizontalLayout] = useState<'grid' | 'strip'>('grid');
+  const [isExportingCustomersExcel, setIsExportingCustomersExcel] = useState(false);
+  const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const customersTableScrollRef = useRef<HTMLDivElement>(null);
+  const customersTableRef = useRef<HTMLTableElement>(null);
+  const customersTotalsScrollRef = useRef<HTMLDivElement>(null);
+  const [customersTotalsWidth, setCustomersTotalsWidth] = useState<number | null>(null);
+  const [openRowActionsMenu, setOpenRowActionsMenu] = useState<{
+    contract: InstallmentContract;
+    top: number | null;
+    bottom: number | null;
+    left: number;
+  } | null>(null);
+  const [selectedContractIds, setSelectedContractIds] = useState<string[]>([]);
+  const [isBulkMoveModalOpen, setIsBulkMoveModalOpen] = useState(false);
+  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
+  const [isProcessingBulkContracts, setIsProcessingBulkContracts] = useState(false);
+  const [singleMoveContract, setSingleMoveContract] = useState<InstallmentContract | null>(null);
   const tabHistoryRef = useRef<ActiveTab[]>([]);
   const navigateTab = useCallback((nextTab: ActiveTab) => {
     setActiveTab((prevTab) => {
@@ -366,7 +380,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [activeFilter, setActiveFilter] = useState<FilterStatus>('all');
-  const [allCardsExpanded, setAllCardsExpanded] = useState<boolean>(false);
 
   // User's live/cached GPS location for nearest-customer ordering when entering Customers view
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(() => {
@@ -413,13 +426,19 @@ export default function App() {
     }
   }, [activeTab, refreshUserLocationForSort]);
 
-  const handleToggleAllCards = useCallback(() => {
-    setAllCardsExpanded((prev) => !prev);
-  }, []);
-
-  const handleSelectContract = useCallback((c: InstallmentContract) => {
-    setSelectedContract(c);
-  }, []);
+  useEffect(() => {
+    if (!openRowActionsMenu) return;
+    const handleClose = () => setOpenRowActionsMenu(null);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenRowActionsMenu(null);
+    };
+    window.addEventListener('mousedown', handleClose);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleClose);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [openRowActionsMenu]);
 
   const handleEditContractCard = useCallback((e: React.MouseEvent, c: InstallmentContract) => {
     e.stopPropagation();
@@ -448,6 +467,7 @@ export default function App() {
   const [isInventoryModalOpen, setIsInventoryModalOpen] = useState(false);
   const [isDatabaseSchemaOpen, setIsDatabaseSchemaOpen] = useState(false);
   const [isPaymentsHistoryOpen, setIsPaymentsHistoryOpen] = useState(false);
+  const [paymentsHistoryInitialSubTab, setPaymentsHistoryInitialSubTab] = useState<'customers' | 'reps'>('customers');
   const [isRepsModalOpen, setIsRepsModalOpen] = useState(false);
   const [isStatementModalOpen, setIsStatementModalOpen] = useState(false);
   const [isSalesBoxModalOpen, setIsSalesBoxModalOpen] = useState(false);
@@ -2873,6 +2893,84 @@ export default function App() {
     }
   }, []);
 
+  const handleToggleSelectContract = useCallback((contractId: string) => {
+    setSelectedContractIds((prev) =>
+      prev.includes(contractId) ? prev.filter((id) => id !== contractId) : [...prev, contractId]
+    );
+  }, []);
+
+  const handleBulkMoveCustomers = useCallback(async (newListId: string, newListName: string) => {
+    const targetIds = singleMoveContract ? [singleMoveContract.id] : [...selectedContractIds];
+    if (targetIds.length === 0) return;
+
+    setIsProcessingBulkContracts(true);
+    try {
+      const targetIdSet = new Set(targetIds);
+      setContracts((prev) =>
+        prev.map((c) => (targetIdSet.has(c.id) ? { ...c, listId: newListId, listName: newListName } : c))
+      );
+      setSelectedContract((prev) =>
+        prev && targetIdSet.has(prev.id)
+          ? { ...prev, listId: newListId, listName: newListName }
+          : prev
+      );
+
+      for (const cid of targetIds) {
+        await updateContractInFirestore(cid, {
+          listId: newListId,
+          listName: newListName,
+        });
+      }
+
+      if (singleMoveContract) {
+        setSingleMoveContract(null);
+        setToastMessage(isArRef.current ? `تم نقل الزبون إلى قائمة (${newListName}) بنجاح` : `Customer moved to ${newListName}`);
+      } else {
+        setSelectedContractIds([]);
+        setIsBulkMoveModalOpen(false);
+        setToastMessage(
+          isArRef.current
+            ? `تم نقل (${targetIds.length}) زبون إلى قائمة (${newListName}) بنجاح`
+            : `Moved ${targetIds.length} customers to ${newListName}`
+        );
+      }
+    } catch (err) {
+      console.error('Failed to bulk move customers:', err);
+      setToastMessage(isArRef.current ? 'حدث خطأ أثناء نقل الزبائن' : 'Error moving customers');
+    } finally {
+      setIsProcessingBulkContracts(false);
+    }
+  }, [singleMoveContract, selectedContractIds]);
+
+  const handleBulkDeleteCustomers = useCallback(async () => {
+    const targetIds = [...selectedContractIds];
+    if (targetIds.length === 0) return;
+
+    setIsProcessingBulkContracts(true);
+    try {
+      const targetIdSet = new Set(targetIds);
+      setContracts((prev) => prev.filter((c) => !targetIdSet.has(c.id)));
+      setSelectedContract((prev) => (prev && targetIdSet.has(prev.id) ? null : prev));
+
+      for (const cid of targetIds) {
+        await deleteContractFromFirestore(cid);
+      }
+
+      setSelectedContractIds([]);
+      setIsBulkDeleteConfirmOpen(false);
+      setToastMessage(
+        isArRef.current
+          ? `تم حذف (${targetIds.length}) زبون بنجاح`
+          : `Deleted ${targetIds.length} customers`
+      );
+    } catch (err) {
+      console.error('Failed to bulk delete customers:', err);
+      setToastMessage(isArRef.current ? 'حدث خطأ أثناء حذف الزبائن المحددين' : 'Error deleting selected customers');
+    } finally {
+      setIsProcessingBulkContracts(false);
+    }
+  }, [selectedContractIds]);
+
   // Inventory actions
   const handleAddInventoryItem = async (item: Omit<InventoryItem, 'id'>) => {
     try {
@@ -3286,6 +3384,49 @@ export default function App() {
     () => filteredContractEntries.map((entry) => entry.contract),
     [filteredContractEntries]
   );
+
+  const customerTableTotals = useMemo(() => {
+    let totalPrice = 0;
+    let totalReceived = 0;
+    let totalRemaining = 0;
+    for (const { contract } of filteredContractEntries) {
+      const price = Number(contract.totalPrice || 0);
+      const rawPaid = Number(contract.advancePayment || 0) + Number(contract.totalPaid || 0);
+      const paid = price > 0 ? Math.min(price, rawPaid) : rawPaid;
+      const remaining = Number(contract.remainingBalance || 0);
+      totalPrice += price;
+      totalReceived += paid;
+      totalRemaining += remaining;
+    }
+    return { totalPrice, totalReceived, totalRemaining };
+  }, [filteredContractEntries]);
+
+  useEffect(() => {
+    if (showSplash || !isPinUnlocked || !currentRep) return;
+    if (activeTab !== 'customers' && activeTab !== 'home') return;
+    const tableEl = customersTableRef.current;
+    if (!tableEl) return;
+    const updateWidth = () => {
+      const w = tableEl.offsetWidth;
+      if (w > 0) setCustomersTotalsWidth(w);
+    };
+    updateWidth();
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(tableEl);
+    if (customersTableScrollRef.current) ro.observe(customersTableScrollRef.current);
+    return () => ro.disconnect();
+  }, [
+    showSplash,
+    isPinUnlocked,
+    activeTab,
+    filteredContractEntries.length,
+    isDesktopSidebarOpen,
+    selectedContractIds.length,
+    currentRep?.id,
+    currentRep?.role,
+    currentRep?.canDelete,
+    currentRep?.canMoveCustomer,
+  ]);
 
   // Funds Management Handlers
   const handleAddFund = async (fund: Omit<CashFund, 'id'>) => {
@@ -4232,6 +4373,11 @@ export default function App() {
   const canEdit = isAdmin || effectiveRep.canEdit !== false;
   const canDelete = isAdmin || effectiveRep.canDelete === true;
   const canSell = isAdmin || effectiveRep.canSell !== false;
+  const canMoveCustomerPerm = isAdmin || effectiveRep.canMoveCustomer !== false;
+  const allowedMoveLists = customerLists.filter((l) => {
+    if (!effectiveRep.allowedListIds || effectiveRep.allowedListIds.includes('all')) return true;
+    return effectiveRep.allowedListIds.includes(l.id);
+  });
 
   // Render opening splash screen on launch
   if (showSplash) {
@@ -4322,6 +4468,149 @@ export default function App() {
     );
   }
 
+  const handleExportCustomersExcel = async () => {
+    if (isExportingCustomersExcel) return;
+    setIsExportingCustomersExcel(true);
+    try {
+      const targetEntries =
+        selectedContractIds.length > 0
+          ? filteredContractEntries.filter((e) => selectedContractIds.includes(e.contract.id))
+          : filteredContractEntries;
+
+      const headers = [
+        isAr ? 'رقم السجل' : 'Record #',
+        isAr ? 'اسم الزبون' : 'Customer Name',
+        isAr ? 'الهاتف' : 'Phone',
+        isAr ? 'العنوان' : 'Address',
+        isAr ? 'القائمة' : 'List',
+        isAr ? 'المادة' : 'Item',
+        isAr ? 'تاريخ البيع' : 'Start Date',
+        isAr ? 'السعر الكلي' : 'Total Price',
+        isAr ? 'الدفعة الأولى' : 'Advance',
+        isAr ? 'القسط اليومي' : 'Installment',
+        isAr ? 'إجمالي الواصل' : 'Total Paid',
+        isAr ? 'المتبقي' : 'Remaining',
+        isAr ? 'الحالة' : 'Status',
+        isAr ? 'المندوب' : 'Rep',
+      ];
+
+      let sumTotalPrice = 0;
+      let sumTotalReceived = 0;
+      let sumTotalRemaining = 0;
+
+      const rows: (string | number)[][] = targetEntries.map(({ contract }, idx) => {
+        const rawTotalReceived = (contract.advancePayment || 0) + (contract.totalPaid || 0);
+        const totalReceived =
+          contract.totalPrice > 0 ? Math.min(contract.totalPrice, rawTotalReceived) : rawTotalReceived;
+        const remaining = Number(contract.remainingBalance || 0);
+        const totalPrice = Number(contract.totalPrice || 0);
+        const isCompleted = remaining <= 0 || contract.status === 'completed';
+
+        sumTotalPrice += totalPrice;
+        sumTotalReceived += totalReceived;
+        sumTotalRemaining += remaining;
+
+        return [
+          contract.recordNumber && contract.recordNumber > 0 ? contract.recordNumber : idx + 1,
+          contract.customerName || '',
+          contract.customerPhone || '',
+          contract.customerAddress || '',
+          contract.listName || (isAr ? 'عام' : 'General'),
+          contract.itemName || '',
+          contract.startDate || '',
+          totalPrice,
+          Number(contract.advancePayment || 0),
+          Number(contract.dailyInstallment || 0),
+          totalReceived,
+          remaining,
+          isCompleted ? (isAr ? 'مكتمل' : 'Completed') : (isAr ? 'نشط' : 'Active'),
+          contract.repName || '',
+        ];
+      });
+
+      rows.push([
+        '',
+        isAr ? `المجموع الكلي (${targetEntries.length})` : `Total (${targetEntries.length})`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        sumTotalPrice,
+        '',
+        '',
+        sumTotalReceived,
+        sumTotalRemaining,
+        '',
+        '',
+      ]);
+
+      const activeListObj = selectedListId !== 'all' ? customerLists.find((l) => l.id === selectedListId) : null;
+      const listSlug = (activeListObj?.name || (isAr ? 'جميع_القوائم' : 'all_lists')).replace(/[\\/:*?"<>|]/g, '_');
+      const result = await exportToExcelFile({
+        filename: `الزبائن_${listSlug}_${getLocalDateString()}`,
+        sheets: [
+          {
+            sheetName: isAr ? 'الزبائن' : 'Customers',
+            headers,
+            rows,
+          },
+        ],
+        title: isAr ? 'قائمة الزبائن' : 'Customers Export',
+      });
+      if (result.success) {
+        showToast(isAr ? 'تم سحب ملف Excel للزبائن بنجاح' : 'Customers Excel exported successfully');
+      } else {
+        showToast(isAr ? `تعذر التصدير: ${result.error}` : 'Export failed');
+      }
+    } finally {
+      setIsExportingCustomersExcel(false);
+    }
+  };
+
+  const closeAllBoxModals = () => {
+    setIsSalesBoxModalOpen(false);
+    setIsAppointmentsBoxModalOpen(false);
+    setIsCustomerMapsModalOpen(false);
+    setIsRepsModalOpen(false);
+    setIsPaymentsHistoryOpen(false);
+    setIsRepsPaymentsSummaryOpen(false);
+    setIsStatementModalOpen(false);
+    setIsPrinterSettingsOpen(false);
+    setIsFormModalOpen(false);
+    setIsInventoryModalOpen(false);
+    setIsServerQueriesOpen(false);
+    setIsBackgroundSyncOpen(false);
+    setIsOfflineConflictsOpen(false);
+    setIsImportExcelModalOpen(false);
+    setIsDatabaseSchemaOpen(false);
+    setSelectedContract(null);
+    setAddPaymentModalContract(null);
+    setIsAddAppointmentModalOpen(false);
+    setIsReceiptModalOpen(false);
+  };
+
+  const activeSidebarModalId =
+    isSalesBoxModalOpen
+      ? 'sales-box'
+      : isAppointmentsBoxModalOpen
+        ? 'appointments'
+        : isCustomerMapsModalOpen
+          ? 'maps'
+          : isRepsModalOpen
+            ? 'reps-management'
+            : isRepsPaymentsSummaryOpen
+              ? 'reps-payments'
+              : isPaymentsHistoryOpen
+                ? 'payments-history'
+                : isStatementModalOpen
+                  ? 'statement'
+                  : isFormModalOpen && !editingContract
+                    ? 'add-customer'
+                    : isPrinterSettingsOpen
+                      ? 'settings'
+                      : null;
+
   return (
     <WindowsDesktopFrame
       lang={lang}
@@ -4335,116 +4624,127 @@ export default function App() {
       isSyncing={isSyncing}
       syncError={syncError}
       pendingCount={pendingCount}
-    >
-      {/* Top Header */}
-      <HeaderAndStats
-        currentRep={effectiveRep}
-        reps={reps}
-        customerLists={customerLists}
-        selectedListId={selectedListId}
-        onSelectListId={handleSelectListId}
-        onOpenRepsModal={() => {
-          if (effectiveRep?.role !== 'admin' && effectiveRep?.role !== 'supervisor') {
-            showToast(isAr ? 'عذراً، إدارة المندوبين مقتصرة على المشرف أو المدير' : 'Reps management is restricted to Admin/Supervisor');
-            return;
-          }
-          setIsRepsModalOpen(true);
-        }}
-        onOpenStatementModal={() => setIsStatementModalOpen(true)}
-        onViewSplash={() => setShowSplash(true)}
-        onUpdateRep={handleUpdateRep}
-        onLogoutRep={handleLockApp}
-        activeTab={activeTab}
-        onTabChange={(tab) => {
-          if (tab === 'history') {
-            setCustomerPaymentsFilter(null);
+      titleBarContent={
+        <HeaderAndStats
+          inTitleBar
+          isSidebarOpen={isDesktopSidebarOpen}
+          currentRep={effectiveRep}
+          reps={reps}
+          customerLists={customerLists}
+          selectedListId={selectedListId}
+          onSelectListId={(id) => {
+            handleSelectListId(id);
+            setSelectedContractIds([]);
+          }}
+          onOpenRepsModal={() => {
+            if (effectiveRep?.role !== 'admin' && effectiveRep?.role !== 'supervisor') {
+              showToast(isAr ? 'عذراً، إدارة المندوبين مقتصرة على المشرف أو المدير فقط' : 'Reps management is restricted to Admin/Supervisor');
+              return;
+            }
+            setIsRepsModalOpen(true);
+          }}
+          onOpenStatementModal={() => setIsStatementModalOpen(true)}
+          onViewSplash={() => setShowSplash(true)}
+          onUpdateRep={handleUpdateRep}
+          onLogoutRep={handleLockApp}
+          activeTab={activeTab}
+          onTabChange={(tab) => {
+            if (tab === 'history') {
+              setCustomerPaymentsFilter(null);
+              setIsPaymentsHistoryOpen(true);
+              return;
+            }
+            navigateTab(tab);
+            if (tab === 'customers') {
+              setShowCustomerList(true);
+            }
+          }}
+          onOpenPaymentsHistoryWithFilter={(customerName) => {
+            setCustomerPaymentsFilter(customerName);
             setIsPaymentsHistoryOpen(true);
-            return;
-          }
-          navigateTab(tab);
-          if (tab === 'customers') {
-            setShowCustomerList(true);
-          }
-        }}
-        onOpenPaymentsHistoryWithFilter={(customerName) => {
-          setCustomerPaymentsFilter(customerName);
-          setIsPaymentsHistoryOpen(true);
-        }}
-        onSettleExcessPayment={handleSettleExcessPayment}
-        onUpdatePayment={handleUpdatePayment}
-        onDeletePayment={handleDeletePayment}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        contracts={contractsWithLiveBalances}
-        displayedContractsCount={filteredContracts.length}
-        payments={payments}
-        employees={employees}
-        employeeTransactions={employeeTransactions}
-        inventoryCount={inventory.length}
-        lang={lang}
-        onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
-        onOpenAddModal={() => {
-          if (currentRep?.role !== 'admin' && currentRep?.canSell === false) {
-            showToast(isAr ? 'عفواً، لا تملك صلاحية إجراء مبيعات جديدة' : 'You do not have permission to create sales');
-            return;
-          }
-          setEditingContract(null);
-          setIsFormModalOpen(true);
-        }}
-        onOpenInventoryModal={() => setIsInventoryModalOpen(true)}
-        onOpenServerQueries={() => setIsServerQueriesOpen(true)}
-        onOpenPrinterSettings={() => setIsPrinterSettingsOpen(true)}
-        onOpenOfflineConflictsModal={() => setIsOfflineConflictsOpen(true)}
-        paymentConflicts={paymentConflicts}
-        onRejectConflict={async (conflict) => {
-          try {
-            setPaymentConflicts((prev) => prev.filter((c) => c.id !== conflict.id));
-            await rejectPaymentConflictInFirestore(
-              conflict,
-              effectiveRep?.name || 'المدير'
-            );
-            showToast(isAr ? 'تم حذف الدفعة المعلقة بنجاح' : 'Conflict deleted successfully');
-          } catch (err: any) {
-            console.error('Error rejecting conflict:', err);
-            showToast(isAr ? 'حدث خطأ أثناء حذف الدفعة' : 'Error deleting conflict');
-          }
-        }}
-        isSyncing={isSyncing}
-        syncError={syncError}
-        pendingCount={pendingCount}
-        appointments={appointments}
-        onOpenAppointmentsBox={() => setIsAppointmentsBoxModalOpen(true)}
-        onOpenBackgroundSync={() => setIsBackgroundSyncOpen(true)}
-        onManualSync={async () => {
-          setIsSyncing(true);
-          try {
-            const res = await reconcileAllLocalWithDatabase({ force: true, forcePushAll: true });
-            const flushRes = await flushPendingQueue();
-            if (flushRes && typeof flushRes.remaining === 'number') {
-              setPendingCount(flushRes.remaining);
+          }}
+          onSettleExcessPayment={handleSettleExcessPayment}
+          onUpdatePayment={handleUpdatePayment}
+          onDeletePayment={handleDeletePayment}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          contracts={contractsWithLiveBalances}
+          displayedContractsCount={filteredContracts.length}
+          onExportCustomersExcel={handleExportCustomersExcel}
+          isExportingCustomersExcel={isExportingCustomersExcel}
+          selectedCustomersCount={selectedContractIds.length}
+          canExportCustomersExcel={filteredContractEntries.length > 0}
+          payments={payments}
+          employees={employees}
+          employeeTransactions={employeeTransactions}
+          inventoryCount={inventory.length}
+          lang={lang}
+          onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+          onOpenAddModal={() => {
+            if (currentRep?.role !== 'admin' && currentRep?.canSell === false) {
+              showToast(isAr ? 'عفواً، لا تملك صلاحية إجراء مبيعات جديدة' : 'You do not have permission to create sales');
+              return;
             }
-            if (res.success) {
-              setSyncError(false);
-              showToast(isAr ? 'تمت المطابقة الشاملة ورفع البيانات للسيرفر بنجاح' : 'All data reconciled and synced to server successfully');
-            } else {
-              showToast(isAr ? (res.message || 'تمت محاولة المزامنة') : 'Sync attempted');
+            setEditingContract(null);
+            setIsFormModalOpen(true);
+          }}
+          onOpenInventoryModal={() => setIsInventoryModalOpen(true)}
+          onOpenServerQueries={() => setIsServerQueriesOpen(true)}
+          onOpenPrinterSettings={() => setIsPrinterSettingsOpen(true)}
+          onOpenOfflineConflictsModal={() => setIsOfflineConflictsOpen(true)}
+          paymentConflicts={paymentConflicts}
+          onRejectConflict={async (conflict) => {
+            try {
+              setPaymentConflicts((prev) => prev.filter((c) => c.id !== conflict.id));
+              await rejectPaymentConflictInFirestore(
+                conflict,
+                effectiveRep?.name || 'المدير'
+              );
+              showToast(isAr ? 'تم حذف الدفعة المعلقة بنجاح' : 'Conflict deleted successfully');
+            } catch (err: any) {
+              console.error('Error rejecting conflict:', err);
+              showToast(isAr ? 'حدث خطأ أثناء حذف الدفعة' : 'Error deleting conflict');
             }
-          } catch (e) {
-            showToast(isAr ? 'تعذر الاتصال بالخادم للمزامنة' : 'Sync connection failed');
-          } finally {
-            setTimeout(() => setIsSyncing(false), 300);
-          }
-        }}
-      />
-
-      {/* Desktop Body: Right Collapsible Tone-50 Dropdown Sidebar + Main Horizontal Workspace */}
+          }}
+          isSyncing={isSyncing}
+          syncError={syncError}
+          pendingCount={pendingCount}
+          appointments={appointments}
+          onOpenAppointmentsBox={() => setIsAppointmentsBoxModalOpen(true)}
+          onOpenBackgroundSync={() => setIsBackgroundSyncOpen(true)}
+          onManualSync={async () => {
+            setIsSyncing(true);
+            try {
+              const res = await reconcileAllLocalWithDatabase({ force: true, forcePushAll: true });
+              const flushRes = await flushPendingQueue();
+              if (flushRes && typeof flushRes.remaining === 'number') {
+                setPendingCount(flushRes.remaining);
+              }
+              if (res.success) {
+                setSyncError(false);
+                showToast(isAr ? 'تمت المطابقة الشاملة ورفع البيانات للسيرفر بنجاح' : 'All data reconciled and synced to server successfully');
+              } else {
+                showToast(isAr ? (res.message || 'تمت محاولة المزامنة') : 'Sync attempted');
+              }
+            } catch (e) {
+              showToast(isAr ? 'تعذر الاتصال بالخادم للمزامنة' : 'Sync connection failed');
+            } finally {
+              setTimeout(() => setIsSyncing(false), 300);
+            }
+          }}
+        />
+      }
+    >
+      {/* Desktop Body: Right Sidebar (closes ONLY when pressing طي) + Workspace Column */}
       <div className="flex-1 flex min-h-0 overflow-hidden dir-rtl">
         <DesktopSidebar
           isOpen={isDesktopSidebarOpen}
           onToggleOpen={handleToggleDesktopSidebar}
+          activeModalId={activeSidebarModalId}
           lang={lang}
           activeTab={activeTab}
           currentRep={effectiveRep}
+          canSell={canSell}
           uniqueAllCustomersCount={uniqueAllCustomersCount}
           uniqueRepCustomersCount={uniqueRepCustomersCount}
           repsCount={reps.length}
@@ -4459,14 +4759,38 @@ export default function App() {
           todayAllCollected={todayAllCollected}
           currentRepDebt={currentRepDebt}
           onOpenCustomers={() => {
+            closeAllBoxModals();
             setSelectedListId('all');
             setShowCustomerList(false);
             navigateTab('customers');
           }}
-          onOpenRepsPaymentsSummary={() => setIsRepsPaymentsSummaryOpen(true)}
-          onOpenSalesBox={() => setIsSalesBoxModalOpen(true)}
-          onOpenAppointmentsBox={() => setIsAppointmentsBoxModalOpen(true)}
+          onOpenAddCustomerModal={() => {
+            if (currentRep?.role !== 'admin' && currentRep?.canSell === false) {
+              showToast(isAr ? 'عفواً، لا تملك صلاحية إجراء مبيعات جديدة' : 'You do not have permission to create sales');
+              return;
+            }
+            closeAllBoxModals();
+            setEditingContract(null);
+            setIsFormModalOpen(true);
+          }}
+          onOpenStatementModal={() => {
+            closeAllBoxModals();
+            setIsStatementModalOpen(true);
+          }}
+          onOpenRepsPaymentsSummary={() => {
+            closeAllBoxModals();
+            setIsRepsPaymentsSummaryOpen(true);
+          }}
+          onOpenSalesBox={() => {
+            closeAllBoxModals();
+            setIsSalesBoxModalOpen(true);
+          }}
+          onOpenAppointmentsBox={() => {
+            closeAllBoxModals();
+            setIsAppointmentsBoxModalOpen(true);
+          }}
           onOpenCustomerMaps={(showOnlineReps) => {
+            closeAllBoxModals();
             setCustomerMapsInitialContract(null);
             setCustomerMapsAutoDrawRoute(false);
             setCustomerMapsInitialRepId(null);
@@ -4474,24 +4798,56 @@ export default function App() {
             setIsCustomerMapsModalOpen(true);
           }}
           onOpenPaymentsHistory={() => {
+            closeAllBoxModals();
             setCustomerPaymentsFilter(null);
+            setPaymentsHistoryInitialSubTab('customers');
             setIsPaymentsHistoryOpen(true);
           }}
-          onOpenInventory={() => navigateTab('inventory')}
+          onOpenPaymentsHistorySubTab={(subTab) => {
+            closeAllBoxModals();
+            setCustomerPaymentsFilter(null);
+            setPaymentsHistoryInitialSubTab(subTab);
+            setIsPaymentsHistoryOpen(true);
+          }}
+          onOpenInventory={() => {
+            closeAllBoxModals();
+            navigateTab('inventory');
+          }}
           onOpenRepsModal={() => {
             if (effectiveRep?.role !== 'admin' && effectiveRep?.role !== 'supervisor') {
               showToast(isAr ? 'عذراً، إدارة المندوبين مقتصرة على المشرف أو المدير فقط' : 'Reps management is restricted to Admin/Supervisor');
               return;
             }
+            closeAllBoxModals();
             setIsRepsModalOpen(true);
           }}
-          onOpenFunds={() => navigateTab('funds')}
-          onOpenEmployees={() => navigateTab('employees')}
-          onOpenSettings={() => setIsPrinterSettingsOpen(true)}
+          onOpenFunds={() => {
+            closeAllBoxModals();
+            navigateTab('funds');
+          }}
+          onOpenEmployees={() => {
+            closeAllBoxModals();
+            navigateTab('employees');
+          }}
+          onOpenSettings={() => {
+            closeAllBoxModals();
+            setIsPrinterSettingsOpen(true);
+          }}
         />
 
-        {/* View Switcher based on Active Tab */}
-        <main className="flex-1 min-w-0 overflow-y-auto px-2 sm:px-4 md:px-6 py-3 sm:py-4 pb-12 dir-rtl transition-all duration-300">
+        <div
+          ref={workspaceContainerRef}
+          className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative"
+          style={{ transform: 'translate3d(0, 0, 0)' }}
+        >
+          {/* View Switcher based on Active Tab (Full-Width Workspace) */}
+          <main
+            className={`flex-1 min-w-0 px-1.5 sm:px-2.5 pt-1.5 dir-rtl transition-all duration-300 ${
+              activeTab === 'customers' || activeTab === 'home'
+                ? 'flex flex-col min-h-0 overflow-hidden pb-1.5'
+                : 'overflow-y-auto pb-8'
+            }`}
+          >
 
         {activeTab === 'funds' && currentRep?.role === 'admin' && (
           <FundsView
@@ -4548,127 +4904,326 @@ export default function App() {
         )}
 
         {(activeTab === 'customers' || activeTab === 'home') && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2 px-1 text-xs font-bold flex-wrap">
-              {searchQuery ? (
-                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-extrabold bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800">
-                  {isAr ? `نتائج البحث عن: "${searchQuery}"` : `Search: "${searchQuery}"`}
+          <div className="flex-1 min-h-0 flex flex-col gap-2 w-full">
+            {searchQuery && (
+              <div className="flex items-center justify-between gap-2 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-1">
+                <span className="text-[11px] text-amber-700 dark:text-amber-300 font-extrabold">
+                  {isAr ? `نتائج البحث: "${searchQuery}"` : `Search: "${searchQuery}"`}
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-300 font-extrabold bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
-                  <MapPin className="w-3 h-3 shrink-0" />
-                  <span>
-                    {userLocation
-                      ? (isAr ? 'مرتب حسب الأقرب لموقعك' : 'Sorted by nearest location')
-                      : isRefreshingUserLoc
-                        ? (isAr ? 'جاري تحديد موقعك لترتيب الأقرب...' : 'Locating nearest customers...')
-                        : (isAr ? 'اضغط تحديث الموقع لترتيب الأقرب' : 'Tap Refresh GPS to sort nearest')}
-                  </span>
-                </span>
-              )}
+                <button
+                  type="button"
+                  onClick={handleClearSearch}
+                  className="text-[11px] font-black text-amber-800 dark:text-amber-200 hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'مسح البحث' : 'Clear'}</span>
+                </button>
+              </div>
+            )}
 
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {/* Horizontal Layout Mode Switcher */}
-                <div className="inline-flex items-center rounded-lg border border-teal-700/60 bg-[#134e4a] p-0.5 text-[10px] font-black text-white shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => setCustomerHorizontalLayout('grid')}
-                    className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                      customerHorizontalLayout === 'grid'
-                        ? 'bg-teal-950 text-teal-100 shadow-2xs'
-                        : 'text-teal-100/80 hover:text-white'
-                    }`}
-                  >
-                    {isAr ? 'شبكة أفقية' : 'Horizontal Grid'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCustomerHorizontalLayout('strip')}
-                    className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                      customerHorizontalLayout === 'strip'
-                        ? 'bg-teal-950 text-teal-100 shadow-2xs'
-                        : 'text-teal-100/80 hover:text-white'
-                    }`}
-                  >
-                    {isAr ? 'شريط أفقي' : 'Horizontal Strip'}
-                  </button>
+            {/* Bulk Selection Action Bar (Appears ONLY AFTER selecting customers) */}
+            {selectedContractIds.length > 0 && (
+              <div className="bg-[#134e4a] text-white border-2 border-teal-400/70 rounded-2xl px-3.5 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 animate-in fade-in duration-150">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                  <span className="text-xs font-black">
+                    {isAr
+                      ? `تم تحديد (${selectedContractIds.length}) زبون`
+                      : `${selectedContractIds.length} customer(s) selected`}
+                  </span>
                 </div>
 
-                {!searchQuery && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {canMoveCustomerPerm && allowedMoveLists.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSingleMoveContract(null);
+                        setIsBulkMoveModalOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                      <span>{isAr ? `نقل المحددين (${selectedContractIds.length})` : `Move (${selectedContractIds.length})`}</span>
+                    </button>
+                  )}
+
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{isAr ? `حذف المحددين (${selectedContractIds.length})` : `Delete (${selectedContractIds.length})`}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => refreshUserLocationForSort(true)}
-                    disabled={isRefreshingUserLoc}
-                    className="inline-flex items-center gap-1 text-[10px] font-extrabold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 px-2 py-0.5 rounded-lg border border-teal-200 dark:border-teal-800 transition-colors cursor-pointer disabled:opacity-60"
+                    onClick={() => setSelectedContractIds([])}
+                    className="px-3 py-1.5 rounded-xl bg-teal-900/80 hover:bg-teal-950 text-teal-100 border border-teal-600/70 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
                   >
-                    <LocateFixed className={`w-3 h-3 ${isRefreshingUserLoc ? 'animate-spin' : ''}`} />
-                    <span>{isAr ? 'تحديث الموقع' : 'Refresh GPS'}</span>
+                    <X className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'إلغاء التحديد' : 'Clear'}</span>
                   </button>
-                )}
+                </div>
               </div>
-            </div>
+            )}
 
             {filteredContractEntries.length > 0 ? (
-              customerHorizontalLayout === 'strip' ? (
-                <div className="flex flex-row gap-3.5 overflow-x-auto pb-4 items-stretch snap-x">
-                  {filteredContractEntries.map(({ contract, distanceMeters }, index) => (
-                    <div key={contract.id} className="w-[295px] sm:w-[325px] shrink-0 snap-start">
-                      <ContractCard
-                        contract={contract}
-                        distanceMeters={distanceMeters}
-                        index={index + 1}
-                        totalCount={filteredContractEntries.length}
-                        lang={lang}
-                        isExpanded={allCardsExpanded}
-                        showExpandToggle={index === 0}
-                        onToggleExpand={handleToggleAllCards}
-                        onSelect={handleSelectContract}
-                        onPay={handleQuickPay}
-                        onViewPayments={handleViewCustomerPayments}
-                        onNewSale={handleNewSaleForCustomer}
-                        onCall={handleCall}
-                        onEdit={canEdit ? handleEditContractCard : undefined}
-                        onDelete={canDelete ? handleDeleteContractCard : undefined}
-                        customerLists={customerLists}
-                        currentRep={currentRep}
-                        isAdmin={isAdmin}
-                        onMoveCustomer={handleMoveCustomer}
-                        onAddAppointment={handleAddAppointmentCard}
-                        onSettleExcess={handleSettleExcessPayment}
-                      />
-                    </div>
-                  ))}
+              /* Always Horizontal Fields & Columns Table View — Full Height with Grand Total Pinned at Bottom of Screen */
+              <div className="flex-1 min-h-0 bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-2xl shadow-xs overflow-hidden w-full flex flex-col">
+                <div
+                  ref={customersTableScrollRef}
+                  onScroll={(e) => {
+                    if (customersTotalsScrollRef.current) {
+                      customersTotalsScrollRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                    }
+                    if (openRowActionsMenu) {
+                      setOpenRowActionsMenu(null);
+                    }
+                  }}
+                  className="flex-1 min-h-0 overflow-x-auto overflow-y-auto w-full"
+                >
+                  <table
+                    ref={customersTableRef}
+                    className="w-full min-w-[960px] table-fixed text-right text-sm border-collapse"
+                  >
+                    <colgroup>
+                      {(canDelete || canMoveCustomerPerm) && <col style={{ width: '42px' }} />}
+                      <col style={{ width: '50px' }} />
+                      <col style={{ width: '21%' }} />
+                      <col style={{ width: '12%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '14%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '11%' }} />
+                      <col style={{ width: '185px' }} />
+                    </colgroup>
+                    <thead className="sticky top-0 z-20 bg-[#134e4a] text-white font-black text-xs sm:text-[13px] shadow-xs">
+                      <tr>
+                        {(canDelete || canMoveCustomerPerm) && (
+                          <th className="py-3 px-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  filteredContractEntries.length > 0 &&
+                                  filteredContractEntries.every((e) => selectedContractIds.includes(e.contract.id))
+                                }
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedContractIds(filteredContractEntries.map((item) => item.contract.id));
+                                  } else {
+                                    setSelectedContractIds([]);
+                                  }
+                                }}
+                                className="w-4 h-4 rounded border-teal-300 text-amber-500 focus:ring-amber-400 cursor-pointer accent-amber-400"
+                                title={isAr ? 'تحديد الكل' : 'Select All'}
+                              />
+                            </th>
+                          )}
+                          <th className="py-3 px-2.5 text-center whitespace-nowrap">#</th>
+                          <th className="py-3 px-3.5 whitespace-nowrap">{isAr ? 'اسم الزبون' : 'Customer'}</th>
+                          <th className="py-3 px-3.5 whitespace-nowrap">{isAr ? 'الهاتف' : 'Phone'}</th>
+                          <th className="py-3 px-3.5 whitespace-nowrap">{isAr ? 'القائمة' : 'List'}</th>
+                          <th className="py-3 px-3.5 whitespace-nowrap">{isAr ? 'المادة' : 'Item'}</th>
+                          <th className="py-3 px-3.5 whitespace-nowrap">{isAr ? 'سعر البيع' : 'Total'}</th>
+                          <th className="py-3 px-3.5 whitespace-nowrap">{isAr ? 'الواصل' : 'Paid'}</th>
+                          <th className="py-3 px-3.5 whitespace-nowrap">{isAr ? 'المتبقي' : 'Remaining'}</th>
+                          <th className="py-3 px-3.5 text-center whitespace-nowrap">{isAr ? 'الإجراءات' : 'Actions'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70 font-bold text-slate-800 dark:text-slate-200">
+                        {filteredContractEntries.map(({ contract, distanceMeters }, index) => {
+                          const isRowSelected = selectedContractIds.includes(contract.id);
+                          const rawTotalReceived = (contract.advancePayment || 0) + (contract.totalPaid || 0);
+                          const totalReceived =
+                            contract.totalPrice > 0 ? Math.min(contract.totalPrice, rawTotalReceived) : rawTotalReceived;
+                          const isCompleted = contract.remainingBalance <= 0 || contract.status === 'completed';
+                          return (
+                            <tr
+                              key={contract.id}
+                              className={`transition-colors ${
+                                isRowSelected
+                                  ? 'bg-teal-50/90 dark:bg-teal-950/50'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-700/40'
+                              }`}
+                            >
+                              {(canDelete || canMoveCustomerPerm) && (
+                                <td
+                                  className="py-2.5 px-2.5 text-center"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isRowSelected}
+                                    onChange={() => handleToggleSelectContract(contract.id)}
+                                    className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer accent-teal-600"
+                                  />
+                                </td>
+                              )}
+                              <td className="py-2.5 px-2.5 text-center font-mono text-xs sm:text-[13px] text-slate-500 dark:text-slate-400">
+                                {contract.recordNumber && contract.recordNumber > 0 ? contract.recordNumber : index + 1}
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap overflow-hidden">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-sm sm:text-[15px] font-black text-slate-900 dark:text-white truncate">
+                                    {contract.customerName}
+                                  </span>
+                                  {isCompleted && (
+                                    <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 shrink-0">
+                                      {isAr ? 'مكتمل' : 'Paid'}
+                                    </span>
+                                  )}
+                                  {distanceMeters != null && Number.isFinite(distanceMeters) && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shrink-0">
+                                      {Math.round(distanceMeters) < 1000
+                                        ? `${Math.round(distanceMeters)}م`
+                                        : `${(distanceMeters / 1000).toFixed(1)}كم`}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap dir-ltr text-right truncate" onClick={(e) => e.stopPropagation()}>
+                                <a
+                                  href={`tel:${contract.customerPhone}`}
+                                  className="text-[13px] sm:text-sm font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                                >
+                                  {contract.customerPhone || '-'}
+                                </a>
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap truncate">
+                                <span className="text-xs font-black px-2.5 py-1 rounded-md bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                                  {contract.listName || (isAr ? 'عام' : 'General')}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3.5 truncate text-[13px] sm:text-sm">
+                                {contract.itemName || '-'}
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-[13px] sm:text-sm font-bold text-indigo-700 dark:text-indigo-300 dir-ltr text-right">
+                                {Number(contract.totalPrice || 0).toLocaleString('en-US')}
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-[13px] sm:text-sm font-bold text-emerald-700 dark:text-emerald-300 dir-ltr text-right">
+                                {Number(totalReceived || 0).toLocaleString('en-US')}
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-[13px] sm:text-sm font-black text-rose-700 dark:text-rose-300 dir-ltr text-right">
+                                {Number(contract.remainingBalance || 0).toLocaleString('en-US')}
+                              </td>
+                              <td
+                                className="py-2.5 px-3.5 whitespace-nowrap text-center"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="inline-flex items-center gap-1.5">
+                                  {!isCompleted && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleQuickPay(e, contract)}
+                                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-black cursor-pointer"
+                                    >
+                                      {isAr ? 'تسديد' : 'Pay'}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleViewCustomerPayments(e, contract)}
+                                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-black cursor-pointer"
+                                  >
+                                    {isAr ? 'التسديدات' : 'Payments'}
+                                  </button>
+                                  {(canEdit || (canMoveCustomerPerm && allowedMoveLists.length > 0) || canDelete) && (
+                                    <button
+                                      type="button"
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (openRowActionsMenu?.contract.id === contract.id) {
+                                          setOpenRowActionsMenu(null);
+                                          return;
+                                        }
+                                        const btnRect = e.currentTarget.getBoundingClientRect();
+                                        const wsRect = workspaceContainerRef.current?.getBoundingClientRect();
+                                        const wsTop = wsRect ? wsRect.top : 0;
+                                        const wsLeft = wsRect ? wsRect.left : 0;
+                                        const wsBottom = wsRect ? wsRect.bottom : window.innerHeight;
+                                        const spaceBelow = wsBottom - btnRect.bottom;
+                                        const openUpwards = spaceBelow < 160;
+                                        setOpenRowActionsMenu({
+                                          contract,
+                                          top: openUpwards ? null : btnRect.bottom - wsTop + 4,
+                                          bottom: openUpwards ? wsBottom - btnRect.top + 4 : null,
+                                          left: Math.max(8, btnRect.left - wsLeft),
+                                        });
+                                      }}
+                                      className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${
+                                        openRowActionsMenu?.contract.id === contract.id
+                                          ? 'bg-teal-600 text-white border-teal-500'
+                                          : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600'
+                                      }`}
+                                      title={isAr ? 'خيارات إضافية' : 'More options'}
+                                    >
+                                      <MoreVertical className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Fixed Bottom Totals Bar — Always pinned at the very bottom of the screen aligned to numeric columns */}
+                  <div
+                    ref={customersTotalsScrollRef}
+                    className="shrink-0 overflow-hidden bg-[#0e3936] text-white border-t-2 border-teal-400 shadow-[0_-2px_8px_rgba(0,0,0,0.18)] w-full"
+                  >
+                    <table
+                      style={customersTotalsWidth ? { width: `${customersTotalsWidth}px` } : undefined}
+                      className="w-full min-w-[960px] table-fixed text-right font-black text-xs sm:text-[13px] border-collapse"
+                    >
+                      <colgroup>
+                        {(canDelete || canMoveCustomerPerm) && <col style={{ width: '42px' }} />}
+                        <col style={{ width: '50px' }} />
+                        <col style={{ width: '21%' }} />
+                        <col style={{ width: '12%' }} />
+                        <col style={{ width: '11%' }} />
+                        <col style={{ width: '14%' }} />
+                        <col style={{ width: '11%' }} />
+                        <col style={{ width: '11%' }} />
+                        <col style={{ width: '11%' }} />
+                        <col style={{ width: '185px' }} />
+                      </colgroup>
+                      <tbody>
+                        <tr>
+                          {(canDelete || canMoveCustomerPerm) && (
+                            <td className="py-2.5 px-2.5 text-center text-teal-200">—</td>
+                          )}
+                          <td className="py-2.5 px-2.5 text-center font-mono text-teal-200">
+                            {filteredContractEntries.length}
+                          </td>
+                          <td colSpan={4} className="py-2.5 px-3.5 text-right whitespace-nowrap text-teal-100">
+                            {isAr ? 'المجموع الكلي:' : 'Grand Total:'}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-[13px] sm:text-sm font-black text-indigo-200 dir-ltr text-right">
+                            {customerTableTotals.totalPrice.toLocaleString('en-US')}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-[13px] sm:text-sm font-black text-emerald-300 dir-ltr text-right">
+                            {customerTableTotals.totalReceived.toLocaleString('en-US')}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap font-mono text-[13px] sm:text-sm font-black text-rose-300 dir-ltr text-right">
+                            {customerTableTotals.totalRemaining.toLocaleString('en-US')}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-center whitespace-nowrap text-xs text-teal-200">
+                            {isAr ? 'د.ع' : 'IQD'}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3.5 items-stretch">
-                  {filteredContractEntries.map(({ contract, distanceMeters }, index) => (
-                    <ContractCard
-                      key={contract.id}
-                      contract={contract}
-                      distanceMeters={distanceMeters}
-                      index={index + 1}
-                      totalCount={filteredContractEntries.length}
-                      lang={lang}
-                      isExpanded={allCardsExpanded}
-                      showExpandToggle={index === 0}
-                      onToggleExpand={handleToggleAllCards}
-                      onSelect={handleSelectContract}
-                      onPay={handleQuickPay}
-                      onViewPayments={handleViewCustomerPayments}
-                      onNewSale={handleNewSaleForCustomer}
-                      onCall={handleCall}
-                      onEdit={canEdit ? handleEditContractCard : undefined}
-                      onDelete={canDelete ? handleDeleteContractCard : undefined}
-                      customerLists={customerLists}
-                      currentRep={currentRep}
-                      isAdmin={isAdmin}
-                      onMoveCustomer={handleMoveCustomer}
-                      onAddAppointment={handleAddAppointmentCard}
-                      onSettleExcess={handleSettleExcessPayment}
-                    />
-                  ))}
-                </div>
-              )
             ) : (
               <EmptyState
                 searchQuery={searchQuery}
@@ -4687,8 +5242,7 @@ export default function App() {
             )}
           </div>
         )}
-        </main>
-      </div>
+          </main>
 
       {/* Reps Payments Summary Box Modal (accessible from sidebar on any tab) */}
       {isRepsPaymentsSummaryOpen && (
@@ -4862,6 +5416,9 @@ export default function App() {
           }
           contracts={contractsWithLiveBalances}
           customerLists={customerLists}
+          reps={reps}
+          selectedListId={selectedListId}
+          initialSubTab={paymentsHistoryInitialSubTab}
           lang={lang}
           currentRep={effectiveRep}
           onUpdatePayment={handleUpdatePayment}
@@ -5073,6 +5630,204 @@ export default function App() {
       )}
 
 
+
+      {/* Bulk Move Selected Customers Modal */}
+      {isBulkMoveModalOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150 dir-rtl"
+          onClick={() => {
+            if (!isProcessingBulkContracts) {
+              setIsBulkMoveModalOpen(false);
+              setSingleMoveContract(null);
+            }
+          }}
+        >
+          <div
+            className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700/60">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400">
+                  <ArrowRightLeft className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900 dark:text-slate-100">
+                    {singleMoveContract
+                      ? (isAr ? 'نقل الزبون إلى قائمة أخرى' : 'Move Customer')
+                      : (isAr ? `نقل (${selectedContractIds.length}) زبون محدد` : `Move ${selectedContractIds.length} Selected`)}
+                  </h3>
+                  {singleMoveContract && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-bold truncate">
+                      {singleMoveContract.customerName}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isProcessingBulkContracts}
+                onClick={() => {
+                  setIsBulkMoveModalOpen(false);
+                  setSingleMoveContract(null);
+                }}
+                className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                {isAr ? 'اختر القائمة المطلوب النقل إليها:' : 'Select destination list:'}
+              </p>
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                {allowedMoveLists
+                  .filter((l) => !singleMoveContract || l.id !== singleMoveContract.listId)
+                  .map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      disabled={isProcessingBulkContracts}
+                      onClick={() => handleBulkMoveCustomers(l.id, l.name)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-indigo-50 dark:bg-slate-900/60 dark:hover:bg-indigo-950/60 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 text-slate-800 dark:text-slate-200 font-extrabold text-xs transition-all flex items-center justify-between group cursor-pointer disabled:opacity-50"
+                    >
+                      <span>{l.name}</span>
+                      <ArrowRightLeft className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors" />
+                    </button>
+                  ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isProcessingBulkContracts}
+              onClick={() => {
+                setIsBulkMoveModalOpen(false);
+                setSingleMoveContract(null);
+              }}
+              className="w-full py-2 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-700 dark:text-slate-200 font-extrabold text-xs transition-colors cursor-pointer"
+            >
+              {isAr ? 'إلغاء' : 'Cancel'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Selected Customers Confirmation Modal */}
+      {isBulkDeleteConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150 dir-rtl"
+          onClick={() => {
+            if (!isProcessingBulkContracts) setIsBulkDeleteConfirmOpen(false);
+          }}
+        >
+          <div
+            className="bg-white dark:bg-slate-800 border border-rose-300 dark:border-rose-800 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-sm text-slate-900 dark:text-slate-100">
+                  {isAr ? 'تأكيد حذف الزبائن المحددين' : 'Confirm Bulk Delete'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-bold mt-0.5">
+                  {isAr
+                    ? `سيتم حذف (${selectedContractIds.length}) زبون بشكل نهائي. هل أنت متأكد؟`
+                    : `Permanently delete ${selectedContractIds.length} selected customers?`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isProcessingBulkContracts}
+                onClick={() => setIsBulkDeleteConfirmOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-700 dark:text-slate-200 font-extrabold text-xs cursor-pointer"
+              >
+                {isAr ? 'تراجع' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isProcessingBulkContracts}
+                onClick={handleBulkDeleteCustomers}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs shadow-md flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isProcessingBulkContracts ? (
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{isAr ? `نعم، حذف (${selectedContractIds.length})` : 'Yes, Delete'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating 3-Dots Action Menu (Move / Edit / Delete) */}
+      {openRowActionsMenu && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            top: openRowActionsMenu.top !== null ? `${openRowActionsMenu.top}px` : undefined,
+            bottom: openRowActionsMenu.bottom !== null ? `${openRowActionsMenu.bottom}px` : undefined,
+            left: `${openRowActionsMenu.left}px`,
+          }}
+          className="z-50 w-44 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl p-1.5 space-y-1 dir-rtl animate-in fade-in zoom-in-95 duration-100"
+        >
+          {canEdit && (
+            <button
+              type="button"
+              onClick={(e) => {
+                const c = openRowActionsMenu.contract;
+                setOpenRowActionsMenu(null);
+                handleEditContractCard(e, c);
+              }}
+              className="w-full px-3 py-2 rounded-lg text-right text-xs font-black text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
+              <span>{isAr ? 'تعديل' : 'Edit'}</span>
+            </button>
+          )}
+          {canMoveCustomerPerm && allowedMoveLists.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const c = openRowActionsMenu.contract;
+                setOpenRowActionsMenu(null);
+                setSingleMoveContract(c);
+                setIsBulkMoveModalOpen(true);
+              }}
+              className="w-full px-3 py-2 rounded-lg text-right text-xs font-black text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>{isAr ? 'نقل للقائمة' : 'Move to List'}</span>
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              onClick={(e) => {
+                const c = openRowActionsMenu.contract;
+                setOpenRowActionsMenu(null);
+                handleDeleteContractCard(e, c);
+              }}
+              className="w-full px-3 py-2 rounded-lg text-right text-xs font-black text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+              <span>{isAr ? 'حذف' : 'Delete'}</span>
+            </button>
+          )}
+        </div>
+      )}
+        </div>
+      </div>
 
       {/* Toast Notification Banner */}
       {toastMessage && (

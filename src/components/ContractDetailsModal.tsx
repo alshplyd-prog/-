@@ -34,6 +34,7 @@ import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
 import { updateCustomerLocation } from '../lib/postgresClient';
 import { captureDeviceLocation } from '../lib/geolocationHelper';
 import { registerBackHandler } from '../lib/backButtonManager';
+import { exportCustomerPaymentsToPdf } from '../lib/pdfExportHelper';
 
 const formatIraqiPhoneForWhatsApp = (phone?: string): string => {
   if (!phone) return '';
@@ -143,6 +144,7 @@ export const ContractDetailsModal: React.FC<ContractDetailsModalProps> = ({
   const [editRepName, setEditRepName] = useState<string>('');
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
   const [isSettingGps, setIsSettingGps] = useState<boolean>(false);
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
 
   const handleSetCustomerGps = () => {
     if (!contract) return;
@@ -750,6 +752,34 @@ _الكرار للموبايل والتقسيط_`.trim();
           ) : (
             /* Payment Receipts History List */
             <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/60 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span className="text-xs font-black text-slate-700 dark:text-slate-200">
+                  {isAr ? `سجل تسديدات الزبون (${contractPayments.length})` : `Customer Payments (${contractPayments.length})`}
+                </span>
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={async () => {
+                    if (isExportingPdf) return;
+                    setIsExportingPdf(true);
+                    try {
+                      await exportCustomerPaymentsToPdf({
+                        customerName: contract.customerName,
+                        contract,
+                        payments: contractPayments,
+                        lang,
+                        listName: contract.listName,
+                      });
+                    } finally {
+                      setIsExportingPdf(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{isExportingPdf ? (isAr ? 'جاري التصدير...' : 'Exporting...') : (isAr ? 'سحب ملف PDF' : 'Export PDF')}</span>
+                </button>
+              </div>
               {contractPayments.length > 0 ? (
                 <div className="overflow-x-auto overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xs max-h-[420px]">
                   <table className="w-full text-right text-xs min-w-[580px] border-collapse">

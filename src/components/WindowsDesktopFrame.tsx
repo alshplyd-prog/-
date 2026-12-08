@@ -4,13 +4,9 @@ import {
   Square,
   Copy,
   X,
-  PanelRightClose,
-  PanelRightOpen,
-  Monitor,
   Wifi,
   WifiOff,
   RefreshCw,
-  Globe,
   Maximize2,
   Download,
   Laptop,
@@ -38,6 +34,7 @@ interface WindowsDesktopFrameProps {
   isSyncing?: boolean;
   syncError?: boolean;
   pendingCount?: number;
+  titleBarContent?: React.ReactNode;
 }
 
 export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
@@ -54,6 +51,7 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
   isSyncing = false,
   syncError = false,
   pendingCount = 0,
+  titleBarContent,
 }) => {
   const isAr = lang === 'ar';
   const isNativeMobile = Capacitor.isNativePlatform();
@@ -229,73 +227,32 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
       className="h-screen w-screen overflow-hidden flex flex-col bg-[#0b2f2d] text-slate-800 dark:text-slate-100 select-none sm:select-auto"
       dir={isAr ? 'rtl' : 'ltr'}
     >
-      {/* Windows 10 / 11 Fluent Title Bar */}
+      {/* Windows 10 / 11 Title Bar with Toolbar Opposite Window Close Controls */}
       <header
-        className="h-10 shrink-0 bg-gradient-to-l from-[#0c3532] via-[#134e4a] to-[#0f3f3c] text-white border-b border-teal-700/80 flex items-center justify-between px-2 sm:px-3 shadow-sm z-50"
+        className={`${
+          titleBarContent ? 'min-h-[42px] py-1' : 'h-8'
+        } shrink-0 bg-gradient-to-l from-[#0c3532] via-[#134e4a] to-[#0f3f3c] text-white border-b border-teal-700/80 flex items-center justify-between gap-2 px-2 shadow-sm z-[60]`}
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        {/* Right side (Start in RTL): Sidebar Toggle + Window Identity */}
-        <div
-          className="flex items-center gap-2 min-w-0"
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          {!hideSidebarToggle && (
-            <button
-              type="button"
-              onClick={onToggleSidebar}
-              className="p-1.5 rounded-lg bg-teal-900/70 hover:bg-teal-700/80 border border-teal-600/60 text-teal-100 transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-black shrink-0"
-              title={
-                isSidebarOpen
-                  ? isAr
-                    ? 'طي القائمة الجانبية'
-                    : 'Collapse Sidebar'
-                  : isAr
-                  ? 'فتح القائمة الجانبية'
-                  : 'Expand Sidebar'
-              }
-            >
-              {isSidebarOpen ? (
-                <PanelRightClose className="w-4 h-4 text-teal-200" />
-              ) : (
-                <PanelRightOpen className="w-4 h-4 text-teal-200" />
-              )}
-              <span className="hidden md:inline text-[11px]">
-                {isSidebarOpen ? (isAr ? 'طي القائمة' : 'Fold') : isAr ? 'فتح القائمة' : 'Unfold'}
-              </span>
-            </button>
-          )}
-
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-6 h-6 rounded-md bg-teal-800 border border-teal-500/60 overflow-hidden flex items-center justify-center shrink-0">
-              <img
-                src="/app-logo.jpg"
-                alt="Al-Karrar"
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLElement).style.display = 'none';
-                }}
-              />
-              <Monitor className="w-3.5 h-3.5 text-teal-200" />
-            </div>
-            <span className="font-black text-xs sm:text-[13px] text-white truncate">
-              {isAr ? 'نظام الكرار للتقسيط — نسخة سطح المكتب' : 'Al-Karrar Installment Desktop'}
-            </span>
-            <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded-md bg-teal-950/80 border border-teal-600/70 text-[10px] font-extrabold text-teal-200 shrink-0">
-              Windows 10 / 11
-            </span>
+        {/* Opposite Window Caption Buttons: List Selector, Search, Notifications, Logout */}
+        {titleBarContent ? (
+          <div className="flex-1 min-w-0 flex items-center">
+            {titleBarContent}
           </div>
-        </div>
+        ) : (
+          <div className="flex-1 h-full" />
+        )}
 
-        {/* Left side (End in RTL): Windows Install/Package + Language + Windows 11/10 Caption Buttons */}
+        {/* Left side (End in RTL): Optional Web Installer + Windows 11/10 Caption Buttons */}
         <div
-          className="flex items-center gap-1 shrink-0"
+          className="flex items-center gap-1 shrink-0 border-r border-teal-600/60 pr-1.5"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           {!isStandaloneDesktop && (
             <button
               type="button"
               onClick={() => setIsWindowsPackageModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-500 border border-teal-400/60 text-[10px] font-black text-white cursor-pointer transition-colors mx-0.5 shadow-2xs"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-600 hover:bg-teal-500 border border-teal-400/60 text-[10px] font-black text-white cursor-pointer transition-colors mx-0.5 shadow-2xs"
               title={isAr ? 'تغليف وتثبيت البرنامج على ويندوز 10 و 11' : 'Install / Package for Windows 10 & 11'}
             >
               <Download className="w-3 h-3" />
@@ -303,24 +260,12 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
             </button>
           )}
 
-          {onToggleLang && (
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-teal-900/60 hover:bg-teal-700/70 border border-teal-700/70 text-[10px] font-black text-teal-100 cursor-pointer transition-colors mx-0.5"
-              title={isAr ? 'تبديل اللغة' : 'Switch Language'}
-            >
-              <Globe className="w-3 h-3 text-teal-200" />
-              <span>{isAr ? 'EN' : 'عربي'}</span>
-            </button>
-          )}
-
           {/* Windows Minimize */}
           <button
             type="button"
             onClick={handleMinimize}
-            className="w-9 h-7 rounded-md hover:bg-white/15 active:bg-white/25 flex items-center justify-center text-teal-100 transition-colors cursor-pointer"
-            title={isAr ? 'تصغير / طي القائمة' : 'Minimize'}
+            className="w-8 h-6 rounded-md hover:bg-white/15 active:bg-white/25 flex items-center justify-center text-teal-100 transition-colors cursor-pointer"
+            title={isAr ? 'تصغير النافذة' : 'Minimize'}
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -329,15 +274,15 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
           <button
             type="button"
             onClick={handleMaximize}
-            className="w-9 h-7 rounded-md hover:bg-white/15 active:bg-white/25 flex items-center justify-center text-teal-100 transition-colors cursor-pointer"
+            className="w-8 h-6 rounded-md hover:bg-white/15 active:bg-white/25 flex items-center justify-center text-teal-100 transition-colors cursor-pointer"
             title={isMaximized ? (isAr ? 'استعادة الحجم' : 'Restore') : isAr ? 'تكبير النافذة' : 'Maximize'}
           >
             {isMaximized ? (
-              <Copy className="w-3.5 h-3.5" />
+              <Copy className="w-3 h-3" />
             ) : window.electronAPI ? (
               <Square className="w-3 h-3" />
             ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Maximize2 className="w-3 h-3" />
             )}
           </button>
 
@@ -345,10 +290,10 @@ export const WindowsDesktopFrame: React.FC<WindowsDesktopFrameProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            className="w-9 h-7 rounded-md hover:bg-rose-600 active:bg-rose-700 text-teal-100 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-6 rounded-md hover:bg-rose-600 active:bg-rose-700 text-teal-100 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             title={window.electronAPI ? (isAr ? 'إغلاق البرنامج' : 'Close') : isAr ? 'قفل البرنامج / خروج' : 'Lock / Exit'}
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>

@@ -40,7 +40,8 @@ import {
   Layers,
   ListFilter,
   CalendarClock,
-  BellRing
+  BellRing,
+  FileSpreadsheet
 } from 'lucide-react';
 import { Language, InstallmentContract, PaymentRecord, ActiveTab, SalesRepresentative, CustomerList, Employee, EmployeeTransaction, PaymentConflictRecord, AppointmentRecord } from '../types';
 import { DEFAULT_REPS } from '../data/initialContracts';
@@ -111,46 +112,13 @@ interface HeaderAndStatsProps {
   onOpenServerQueries?: () => void;
   appointments?: AppointmentRecord[];
   onOpenAppointmentsBox?: () => void;
+  inTitleBar?: boolean;
+  isSidebarOpen?: boolean;
+  onExportCustomersExcel?: () => void;
+  isExportingCustomersExcel?: boolean;
+  selectedCustomersCount?: number;
+  canExportCustomersExcel?: boolean;
 }
-
-const RepAvatarDisplay: React.FC<{ name: string; avatarUrl?: string; role?: string; size?: string }> = ({
-  name,
-  avatarUrl,
-  role,
-  size = 'w-7 h-7'
-}) => {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [avatarUrl]);
-
-  if (avatarUrl && !failed) {
-    return (
-      <img
-        src={avatarUrl}
-        alt={name}
-        referrerPolicy="no-referrer"
-        className={`${size} rounded-full object-cover border-2 border-indigo-500 shadow-2xs shrink-0 group-hover:scale-105 transition-transform`}
-        onError={() => setFailed(true)}
-      />
-    );
-  }
-
-  return (
-    <div
-      className={`${size} rounded-full flex items-center justify-center text-xs font-black text-white shadow-2xs shrink-0 group-hover:scale-105 transition-transform ${
-        role === 'admin'
-          ? 'bg-amber-500'
-          : role === 'supervisor'
-          ? 'bg-purple-600'
-          : 'bg-sky-500'
-      }`}
-    >
-      {name ? name.trim().charAt(0) : <User className="w-3.5 h-3.5" />}
-    </div>
-  );
-};
 
 export const HeaderAndStats: React.FC<HeaderAndStatsProps> = ({
   currentRep,
@@ -192,6 +160,12 @@ export const HeaderAndStats: React.FC<HeaderAndStatsProps> = ({
   displayedContractsCount,
   appointments = [],
   onOpenAppointmentsBox,
+  inTitleBar = false,
+  isSidebarOpen = true,
+  onExportCustomersExcel,
+  isExportingCustomersExcel = false,
+  selectedCustomersCount = 0,
+  canExportCustomersExcel = false,
 }) => {
   const isAr = lang === 'ar';
 
@@ -313,11 +287,6 @@ export const HeaderAndStats: React.FC<HeaderAndStatsProps> = ({
   } | null>(null);
   const [isSavingExcessEdit, setIsSavingExcessEdit] = useState(false);
 
-  // Dedicated My Profile Photo Modal state & handlers (Isolated from Reps Box)
-  const [isMyPhotoModalOpen, setIsMyPhotoModalOpen] = useState(false);
-  const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
-  const [photoFeedback, setPhotoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-
   useEffect(() => {
     if (!isListDropdownOpen) return;
     return registerBackHandler(() => {
@@ -335,108 +304,12 @@ export const HeaderAndStats: React.FC<HeaderAndStatsProps> = ({
   }, [isNotificationsOpen]);
 
   useEffect(() => {
-    if (!isMyPhotoModalOpen) return;
-    return registerBackHandler(() => {
-      setIsMyPhotoModalOpen(false);
-      return true;
-    });
-  }, [isMyPhotoModalOpen]);
-
-  useEffect(() => {
     if (!quickExcessEdit) return;
     return registerBackHandler(() => {
       setQuickExcessEdit(null);
       return true;
     });
   }, [quickExcessEdit]);
-
-  // Compress image file to compact data URL
-  const compressImage = (file: File, maxSize = 240, quality = 0.82): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const img = new window.Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          let width = img.width;
-          let height = img.height;
-          if (width > height) {
-            if (width > maxSize) {
-              height = Math.round((height * maxSize) / width);
-              width = maxSize;
-            }
-          } else {
-            if (height > maxSize) {
-              width = Math.round((width * maxSize) / height);
-              height = maxSize;
-            }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(e.target?.result as string);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', quality));
-        };
-        img.onerror = () => reject(new Error('Image decode error'));
-        img.src = e.target?.result as string;
-      };
-      reader.onerror = (err) => reject(err);
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const handleDirectUploadPhoto = async (file: File) => {
-    if (!currentRep || !onUpdateRep) return;
-    try {
-      setIsProcessingPhoto(true);
-      setPhotoFeedback(null);
-      const dataUrl = await compressImage(file);
-      await onUpdateRep(currentRep.id, { avatarUrl: dataUrl });
-      setPhotoFeedback({
-        type: 'success',
-        message: isAr ? 'تم تحديث صورتك الشخصية بنجاح' : 'Profile photo updated successfully',
-      });
-      setTimeout(() => {
-        setPhotoFeedback(null);
-        setIsMyPhotoModalOpen(false);
-      }, 1400);
-    } catch (err) {
-      setPhotoFeedback({
-        type: 'error',
-        message: isAr ? 'فشل معالجة أو حفظ الصورة' : 'Failed to process photo',
-      });
-    } finally {
-      setIsProcessingPhoto(false);
-    }
-  };
-
-  const handleRemovePhoto = async () => {
-    if (!currentRep || !onUpdateRep) return;
-    try {
-      setIsProcessingPhoto(true);
-      setPhotoFeedback(null);
-      await onUpdateRep(currentRep.id, { avatarUrl: '' });
-      setPhotoFeedback({
-        type: 'success',
-        message: isAr ? 'تمت إزالة الصورة الشخصية' : 'Photo removed',
-      });
-      setTimeout(() => {
-        setPhotoFeedback(null);
-        setIsMyPhotoModalOpen(false);
-      }, 1400);
-    } catch (err) {
-      setPhotoFeedback({
-        type: 'error',
-        message: isAr ? 'فشل إزالة الصورة' : 'Failed to remove photo',
-      });
-    } finally {
-      setIsProcessingPhoto(false);
-    }
-  };
 
   useEffect(() => {
     // Only sync external searchQuery changes (e.g. EmptyState "Clear Search") when not actively focused or composing
@@ -793,186 +666,397 @@ export const HeaderAndStats: React.FC<HeaderAndStatsProps> = ({
     return selectedListObj.name;
   }, [selectedListId, selectedListObj, isAr]);
 
-  return (
-    <div className="bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-700/90 sticky top-0 z-40 shadow-xs dir-rtl">
-      <div className="w-full max-w-full sm:max-w-7xl xl:max-w-[1600px] 2xl:max-w-[1850px] mx-auto px-1.5 xs:px-2.5 sm:px-4 md:px-6 lg:px-8 py-1.5 sm:py-2.5 space-y-1.5 sm:space-y-2">
-        {/* Top Header Bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 sm:gap-2">
-          {/* Row 1: App Logo & Current User Profile / Role */}
-          <div className="flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <div
-                onClick={() => onTabChange('customers')}
-                className="flex items-center gap-1.5 cursor-pointer group shrink-0"
-                title={isAr ? 'تطبيق الكرار للتقسيط' : 'Al-Karrar Installment'}
-              >
-                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center text-white shadow-xs border border-teal-500/30 overflow-hidden group-hover:scale-105 transition-transform shrink-0 relative">
-                    <img
-                      src="/app-logo.jpg"
-                      alt="الكرار للتقسيط"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = 'none';
-                      }}
-                    />
-                    <Smartphone className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white drop-shadow-xs" />
-                  </div>
-                  <span className="hidden md:inline-block font-black text-xs text-slate-800 dark:text-slate-100 tracking-tight">
-                    {isAr ? 'الكرار للتقسيط' : 'Al-Karrar'}
-                  </span>
-                </div>
+  const activeSectionBadge =
+    activeTab === 'funds'
+      ? isAr
+        ? 'الصناديق والخزائن'
+        : 'Funds & Treasury'
+      : activeTab === 'employees'
+      ? isAr
+        ? 'صندوق الديون والسلف'
+        : 'Debts & Loans'
+      : activeTab === 'inventory'
+      ? isAr
+        ? 'المخزن والمواد'
+        : 'Inventory'
+      : isAr
+      ? 'الزبائن'
+      : 'Customers';
 
-                {/* Current Logged-in User Badge with Rep Photo/Avatar (Dedicated safe photo change) */}
-                {currentRep && (
-                  <div
-                    onClick={() => setIsMyPhotoModalOpen(true)}
-                    className="flex items-center gap-1 sm:gap-2 px-1.5 py-0.5 sm:px-2.5 sm:py-1 rounded-xl bg-slate-100 dark:bg-slate-700/80 border border-slate-200 dark:border-slate-600 text-xs font-bold shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 transition-all cursor-pointer group min-w-0"
-                    title={isAr ? 'صورتي الشخصية - اضغط لتغيير صورتك' : 'My Profile Photo - Click to change photo'}
+  return (
+    <div
+      className={
+        inTitleBar
+          ? 'w-full min-w-0 dir-rtl'
+          : 'bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-700/90 sticky top-0 z-40 shadow-xs dir-rtl'
+      }
+    >
+      <div className={inTitleBar ? 'w-full px-0.5' : 'w-full px-2 sm:px-4 md:px-5 py-2'}>
+        {/* Toolbar Opposite Window Controls: List Selector + Search + Sync + Notifications + Logout */}
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 sm:gap-2">
+          {/* Right side (Start in RTL): List Selector + Search (shifted left past the sidebar when in title bar) */}
+          {(activeTab === 'customers' || activeTab === 'home') ? (
+            <div
+              className={`flex items-center gap-1.5 flex-1 min-w-0 transition-all duration-200 ${
+                inTitleBar
+                  ? isSidebarOpen
+                    ? 'rtl:sm:mr-52 rtl:md:mr-64 ltr:sm:ml-52 ltr:md:ml-64'
+                    : 'rtl:sm:mr-14 ltr:sm:ml-14'
+                  : ''
+              }`}
+              style={inTitleBar ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined}
+            >
+              {/* Customer List Selector (اختيار قائمة) */}
+              {onSelectListId && (
+                <div className="relative w-44 sm:w-52 md:w-56 shrink-0" ref={listDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsListDropdownOpen((prev) => !prev)}
+                    className={`w-full flex items-center justify-between px-2.5 py-1 rounded-xl border text-[11px] font-black transition-all cursor-pointer shadow-2xs ${
+                      inTitleBar
+                        ? selectedListId !== 'all'
+                          ? 'bg-teal-600 text-white border-teal-300'
+                          : 'bg-[#092826] hover:bg-[#07201f] text-teal-50 border-teal-500/60'
+                        : selectedListId !== 'all'
+                          ? 'bg-[#134e4a] text-white border-teal-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
                   >
-                    <div className="relative shrink-0">
-                      <RepAvatarDisplay
-                        name={currentRep.name}
-                        avatarUrl={currentRep.avatarUrl}
-                        role={currentRep.role}
-                        size="w-6 h-6 sm:w-7 sm:h-7"
-                      />
-                      <span className="absolute -bottom-1 -right-1 bg-indigo-600 text-white rounded-full p-0.5 shadow-xs opacity-75 group-hover:opacity-100 group-hover:scale-110 transition-all">
-                        <Camera className="w-2 h-2 sm:w-2.5 sm:h-2.5" />
+                    <div className="flex items-center gap-1.5 truncate">
+                      <Layers className={`w-3.5 h-3.5 shrink-0 ${inTitleBar || selectedListId !== 'all' ? 'text-teal-200' : 'text-teal-600'}`} />
+                      <span className={`font-bold ${inTitleBar || selectedListId !== 'all' ? 'text-teal-200' : 'text-slate-500 dark:text-slate-400'}`}>
+                        {isAr ? 'اختيار قائمة:' : 'List:'}
+                      </span>
+                      <span className={`font-black truncate ${inTitleBar || selectedListId !== 'all' ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                        {selectedListLabel}
                       </span>
                     </div>
-                    <span className="text-slate-800 dark:text-slate-200 max-w-[100px] xs:max-w-[150px] sm:max-w-[240px] truncate font-extrabold text-xs sm:text-sm">
-                      {currentRep.name}
-                    </span>
-                    <span
-                      className={`text-[10px] sm:text-xs px-1.5 py-0.5 rounded-md font-black tracking-wide shrink-0 ${
-                        currentRep.role === 'admin'
-                          ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/90 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60'
-                          : currentRep.role === 'supervisor'
-                          ? 'bg-purple-100 text-purple-900 dark:bg-purple-950/90 dark:text-purple-300 border border-purple-300/80 dark:border-purple-700/60'
-                          : 'bg-sky-100 text-sky-900 dark:bg-sky-950/90 dark:text-sky-300 border border-sky-300/80 dark:border-sky-700/60'
-                      }`}
-                    >
-                      {currentRep.role === 'admin'
-                        ? isAr
-                          ? 'المدير'
-                          : 'Admin'
-                        : currentRep.role === 'supervisor'
-                        ? isAr
-                          ? 'مسؤول'
-                          : 'Supervisor'
-                        : isAr
-                        ? 'مندوب'
-                        : 'Rep'}
-                    </span>
-                  </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span
+                        className={`text-[9.5px] px-1.5 py-0.5 rounded-md font-extrabold ${
+                          inTitleBar || selectedListId !== 'all'
+                            ? 'bg-teal-950/80 text-teal-100'
+                            : 'bg-slate-200/70 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {selectedListId === 'all' ? contracts.length : (listCounts[selectedListId] || 0)}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                          inTitleBar || selectedListId !== 'all' ? 'text-teal-200' : 'text-slate-400'
+                        } ${isListDropdownOpen ? 'rotate-180' : ''}`}
+                      />
+                    </div>
+                  </button>
+
+                  {/* Dropdown Menu */}
+                  {isListDropdownOpen && (
+                    <div className="absolute top-full right-0 left-0 mt-1.5 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-1.5 max-h-72 overflow-y-auto space-y-1 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="px-2.5 py-1 text-[10px] font-black text-slate-400 border-b border-slate-100 dark:border-slate-700/60 mb-1">
+                        {isAr ? 'اختيار قائمة الزبائن' : 'Select Customer List'}
+                      </div>
+
+                      {/* All Lists Option */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectListId('all');
+                          setIsListDropdownOpen(false);
+                        }}
+                        className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs text-right cursor-pointer transition-colors ${
+                          selectedListId === 'all'
+                            ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-black border border-teal-200 dark:border-teal-800/80'
+                            : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                          <span>{isAr ? 'جميع القوائم' : 'All Lists'}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-extrabold">
+                            {contracts.length}
+                          </span>
+                          {selectedListId === 'all' && <Check className="w-3.5 h-3.5 text-teal-600" />}
+                        </div>
+                      </button>
+
+                      <div className="h-px bg-slate-100 dark:bg-slate-700 my-1" />
+
+                      {/* Individual Lists */}
+                      {visibleLists.length === 0 ? (
+                        <div className="px-3 py-2 text-center text-xs text-slate-400 font-bold">
+                          {isAr ? 'لا توجد قوائم مخصصة' : 'No lists available'}
+                        </div>
+                      ) : (
+                        visibleLists.map((list) => {
+                          const isSelected = selectedListId === list.id;
+                          const count = listCounts[list.id] || 0;
+                          return (
+                            <button
+                              key={list.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectListId(list.id);
+                                setIsListDropdownOpen(false);
+                              }}
+                              className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs text-right cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-black border border-teal-200 dark:border-teal-800/80'
+                                  : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 truncate">
+                                <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" />
+                                <span className="truncate">{list.name}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-extrabold">
+                                  {count}
+                                </span>
+                                {isSelected && <Check className="w-3.5 h-3.5 text-teal-600" />}
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Search Input */}
+              <div className="relative flex-1 min-w-[140px] max-w-md">
+                <div className={`absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center ${inTitleBar ? 'text-teal-200/80' : 'text-slate-400'}`}>
+                  <Search className="w-3.5 h-3.5" />
+                </div>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  defaultValue={searchQuery}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  onCompositionStart={() => {
+                    isSearchComposingRef.current = true;
+                  }}
+                  onCompositionEnd={(e) => {
+                    isSearchComposingRef.current = false;
+                    const val = e.currentTarget.value;
+                    setLocalSearch(val);
+                    if (searchDebounceTimerRef.current) {
+                      clearTimeout(searchDebounceTimerRef.current);
+                    }
+                    searchDebounceTimerRef.current = setTimeout(() => {
+                      lastPropagatedSearchRef.current = val;
+                      onSearchChange(val);
+                    }, 100);
+                  }}
+                  onChange={(e) => {
+                    const val = e.currentTarget.value;
+                    setLocalSearch(val);
+                    const isComposingNow = Boolean((e.nativeEvent as InputEvent)?.isComposing || isSearchComposingRef.current);
+                    if (searchDebounceTimerRef.current) {
+                      clearTimeout(searchDebounceTimerRef.current);
+                    }
+                    searchDebounceTimerRef.current = setTimeout(() => {
+                      const latestVal = searchInputRef.current ? searchInputRef.current.value : val;
+                      lastPropagatedSearchRef.current = latestVal;
+                      onSearchChange(latestVal);
+                    }, isComposingNow ? 260 : 180);
+                  }}
+                  placeholder={isAr ? 'البحث عن زبون أو رقم هاتف...' : 'Search customer or phone...'}
+                  className={`w-full pr-8 pl-7 py-1 rounded-xl border text-[11px] font-bold focus:outline-none text-right shadow-2xs transition-all ${
+                    inTitleBar
+                      ? 'border-teal-500/60 bg-[#092826] hover:bg-[#07201f] focus:bg-[#07201f] text-white placeholder:text-teal-200/70 focus:border-teal-300'
+                      : 'border-slate-300/80 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-900/60 hover:bg-white dark:hover:bg-slate-900 text-slate-900 dark:text-slate-100 focus:border-teal-500'
+                  }`}
+                />
+                {localSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (searchDebounceTimerRef.current) {
+                        clearTimeout(searchDebounceTimerRef.current);
+                      }
+                      isSearchComposingRef.current = false;
+                      lastPropagatedSearchRef.current = '';
+                      setLocalSearch('');
+                      if (searchInputRef.current) {
+                        searchInputRef.current.value = '';
+                        searchInputRef.current.focus();
+                      }
+                      onSearchChange('');
+                    }}
+                    className={`absolute left-2 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer flex items-center justify-center ${
+                      inTitleBar ? 'text-teal-200 hover:text-white' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 )}
               </div>
             </div>
-
-            {/* Row 2: Action Toolbar (Status, Statement, Add New, Notifications, Logout) */}
-            <div className="flex items-center gap-1.5 xs:gap-2 sm:gap-2.5 w-full lg:w-auto pt-0.5 lg:pt-0 flex-nowrap overflow-x-auto no-scrollbar">
-              {/* Network / Sync Status Pill */}
-              <div
-                className="select-none inline-flex items-center cursor-pointer shrink-0"
-                onClick={() => {
-                  if (onOpenBackgroundSync) {
-                    onOpenBackgroundSync();
-                  } else if (onManualSync) {
-                    onManualSync();
-                  }
-                }}
-                title={isAr ? 'المزامنة بالخلفية وحالة الاتصال - اضغط للإعدادات والفحص' : 'Background Sync & Connection - Click for settings & test'}
+          ) : (
+            <div
+              className={`flex items-center gap-2 min-w-0 transition-all duration-200 ${
+                inTitleBar
+                  ? isSidebarOpen
+                    ? 'rtl:sm:mr-52 rtl:md:mr-64 ltr:sm:ml-52 ltr:md:ml-64'
+                    : 'rtl:sm:mr-14 ltr:sm:ml-14'
+                  : ''
+              }`}
+              style={inTitleBar ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined}
+            >
+              <span
+                className={`px-3 py-1 rounded-xl border text-[11px] font-black ${
+                  inTitleBar
+                    ? 'bg-[#092826] text-teal-100 border-teal-500/60'
+                    : 'bg-teal-50 dark:bg-teal-950/70 text-[#134e4a] dark:text-teal-200 border-teal-200 dark:border-teal-800'
+                }`}
               >
-                {pendingCount > 0 ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] xs:text-[11px] sm:text-xs font-extrabold px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white animate-pulse shadow-xs transition-all whitespace-nowrap">
-                    <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-                    <span className="leading-tight">{isAr ? `معلق (${pendingCount})` : `${pendingCount} P.`}</span>
-                  </span>
-                ) : syncError ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] xs:text-[11px] sm:text-xs font-extrabold px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800 shadow-2xs hover:bg-rose-200 transition-all whitespace-nowrap">
-                    <WifiOff className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-600" />
-                    <span className="leading-tight">{isAr ? 'محلي' : 'Offline'}</span>
-                  </span>
-                ) : isSyncing ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] xs:text-[11px] sm:text-xs font-extrabold px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 animate-pulse border border-sky-300 dark:border-sky-800 shadow-2xs whitespace-nowrap">
-                    <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-600 animate-spin" />
-                    <span className="leading-tight">{isAr ? 'مزامنة...' : 'Sync...'}</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-[10px] xs:text-[11px] sm:text-xs font-extrabold px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 shadow-2xs hover:bg-emerald-200 dark:hover:bg-emerald-900 transition-all whitespace-nowrap">
-                    <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <Wifi className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span className="leading-tight">{isAr ? 'متصل' : 'Live'}</span>
-                  </span>
-                )}
-              </div>
+                {activeSectionBadge}
+              </span>
+            </div>
+          )}
 
-              {/* Statement Modal Button (كشف الحساب) - Compact & Fixed Size */}
-              {(activeTab === 'home' || activeTab === 'customers') && onOpenStatementModal && (
+          {/* Drag Spacer in Title Bar */}
+          {inTitleBar && (
+            <div
+              className="hidden xl:block flex-1 h-7 min-w-[16px]"
+              style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+            />
+          )}
+
+          {/* Left side (Opposite Window Close Buttons): Sync + Conflicts + Notifications + Logout */}
+          <div
+            className="flex items-center gap-1.5 shrink-0 mr-auto"
+            style={inTitleBar ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined}
+          >
+            {/* Network / Sync Status Pill */}
+            <div
+              className="select-none inline-flex items-center cursor-pointer shrink-0"
+              onClick={() => {
+                if (onOpenBackgroundSync) {
+                  onOpenBackgroundSync();
+                } else if (onManualSync) {
+                  onManualSync();
+                }
+              }}
+              title={isAr ? 'المزامنة بالخلفية وحالة الاتصال - اضغط للإعدادات والفحص' : 'Background Sync & Connection - Click for settings & test'}
+            >
+              {pendingCount > 0 ? (
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white animate-pulse shadow-xs transition-all whitespace-nowrap">
+                  <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isAr ? `معلق (${pendingCount})` : `${pendingCount} P.`}</span>
+                </span>
+              ) : syncError ? (
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-1 rounded-xl bg-rose-600/90 text-white border border-rose-400/60 shadow-2xs hover:bg-rose-500 transition-all whitespace-nowrap">
+                  <WifiOff className="w-3 h-3" />
+                  <span>{isAr ? 'محلي' : 'Offline'}</span>
+                </span>
+              ) : isSyncing ? (
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-1 rounded-xl bg-sky-600/90 text-white animate-pulse border border-sky-400/60 shadow-2xs whitespace-nowrap">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <span>{isAr ? 'مزامنة...' : 'Sync...'}</span>
+                </span>
+              ) : (
+                <span
+                  className={`inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-1 rounded-xl border shadow-2xs transition-all whitespace-nowrap ${
+                    inTitleBar
+                      ? 'bg-emerald-600/25 text-emerald-200 border-emerald-400/50 hover:bg-emerald-600/40'
+                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-200 dark:hover:bg-emerald-900'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <Wifi className="w-3 h-3" />
+                  <span>{isAr ? 'متصل' : 'Live'}</span>
+                </span>
+              )}
+            </div>
+
+            {/* Prominent Offline Payment Conflicts Alert Badge for Managers */}
+            {pendingConflictsCount > 0 && onOpenOfflineConflictsModal && (
+              <button
+                type="button"
+                onClick={onOpenOfflineConflictsModal}
+                className="shrink-0 px-2 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-black flex items-center gap-1 shadow-md animate-pulse transition-all cursor-pointer whitespace-nowrap"
+                title={isAr ? 'يوجد دفعات معلقة تتطلب المراجعة والتصفية' : 'Pending payment conflicts require review'}
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? `معلقة (${pendingConflictsCount})` : `Conflicts (${pendingConflictsCount})`}</span>
+              </button>
+            )}
+
+            {/* Export Customers Excel Button (Opposite Notifications in Title Bar) */}
+            {(activeTab === 'customers' || activeTab === 'home') &&
+              canExportCustomersExcel &&
+              onExportCustomersExcel && (
                 <button
                   type="button"
-                  onClick={onOpenStatementModal}
-                  className="shrink-0 px-2.5 xs:px-3 sm:px-3.5 py-1 sm:py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-[11px] xs:text-xs sm:text-sm font-black flex items-center justify-center gap-1 xs:gap-1.5 shadow-xs transition-all cursor-pointer whitespace-nowrap"
-                  title={isAr ? 'فتح كشف الحسابات' : 'Open Statement'}
+                  onClick={onExportCustomersExcel}
+                  disabled={isExportingCustomersExcel}
+                  className={`shrink-0 px-2.5 py-1 rounded-xl border text-[11px] font-black flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                    inTitleBar
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400/70'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500'
+                  }`}
+                  title={
+                    selectedCustomersCount > 0
+                      ? isAr
+                        ? 'سحب الزبائن المحددين كملف Excel'
+                        : 'Export selected customers to Excel'
+                      : isAr
+                      ? 'سحب قائمة الزبائن كملف Excel'
+                      : 'Export customers to Excel'
+                  }
                 >
-                  <FolderKanban className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>{isAr ? 'كشف الحساب' : 'Statement'}</span>
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isExportingCustomersExcel
+                      ? isAr
+                        ? 'جاري التصدير...'
+                        : 'Exporting...'
+                      : selectedCustomersCount > 0
+                      ? isAr
+                        ? `سحب اكسل (${selectedCustomersCount})`
+                        : `Excel (${selectedCustomersCount})`
+                      : isAr
+                      ? 'سحب ملف اكسل'
+                      : 'Export Excel'}
+                  </span>
                 </button>
               )}
 
-              {/* Add New Sale Modal Button (إضافة جديد) - Compact & Fixed Size */}
-              {(activeTab === 'home' || activeTab === 'customers') && (currentRep?.role === 'admin' || currentRep?.canSell !== false) && (
-                <button
-                  type="button"
-                  onClick={onOpenAddModal}
-                  className="shrink-0 px-2.5 xs:px-3 sm:px-3.5 py-1 sm:py-1.5 rounded-xl bg-[#134e4a] hover:bg-teal-800 active:scale-95 text-white border border-teal-600 text-[11px] xs:text-xs sm:text-sm font-black flex items-center justify-center gap-1 xs:gap-1.5 shadow-xs transition-all cursor-pointer whitespace-nowrap"
-                  title={isAr ? 'إضافة جديد' : 'Add New'}
-                >
-                  <UserPlus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>{isAr ? 'إضافة جديد' : 'Add New'}</span>
-                </button>
-              )}
-
-              {/* Prominent Offline Payment Conflicts Alert Badge for Managers */}
-              {pendingConflictsCount > 0 && onOpenOfflineConflictsModal && (
-                <button
-                  type="button"
-                  onClick={onOpenOfflineConflictsModal}
-                  className="shrink-0 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] xs:text-xs sm:text-sm font-black flex items-center gap-1 shadow-md animate-pulse transition-all cursor-pointer whitespace-nowrap"
-                  title={isAr ? 'يوجد دفعات معلقة تتطلب المراجعة والتصفية' : 'Pending payment conflicts require review'}
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span className="hidden xs:inline">
-                    {isAr ? `معلقة (${pendingConflictsCount})` : `Conflicts (${pendingConflictsCount})`}
-                  </span>
-                  <span className="xs:hidden">({pendingConflictsCount})</span>
-                </button>
-              )}
-
-              {/* Notifications Bell Icon & Dropdown */}
-              <div className="relative shrink-0" ref={notifRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsNotificationsOpen((prev) => !prev)}
-                  className={`relative p-1.5 xs:p-2 sm:p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-center shadow-2xs hover:scale-105 ${
-                    unreadCount > 0
+            {/* Notifications Bell Icon & Dropdown */}
+            <div className="relative shrink-0" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => setIsNotificationsOpen((prev) => !prev)}
+                className={`relative px-2.5 py-1 rounded-xl border transition-all cursor-pointer flex items-center gap-1 text-[11px] font-black shadow-2xs ${
+                  inTitleBar
+                    ? unreadCount > 0
+                      ? 'border-rose-400 bg-rose-600 text-white'
+                      : 'border-teal-500/60 bg-[#092826] hover:bg-[#07201f] text-teal-50'
+                    : unreadCount > 0
                       ? 'border-rose-400 dark:border-rose-600 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                  title={isAr ? 'الإشعارات والتنبيهات' : 'Notifications & Alerts'}
-                >
-                  <Bell className={`w-3.5 h-3.5 xs:w-4 xs:h-4 sm:w-5 sm:h-5 ${unreadCount > 0 ? 'animate-bounce' : ''}`} />
-                  {unreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] sm:min-w-[18px] sm:h-[18px] px-0.5 sm:px-1 rounded-full bg-rose-600 text-white text-[8.5px] sm:text-[10px] font-black flex items-center justify-center shadow-xs">
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </span>
-                  )}
-                </button>
+                }`}
+                title={isAr ? 'الإشعارات والتنبيهات' : 'Notifications & Alerts'}
+              >
+                <Bell className={`w-3.5 h-3.5 ${unreadCount > 0 ? 'animate-bounce' : ''}`} />
+                <span className="hidden sm:inline">{isAr ? 'الإشعارات' : 'Alerts'}</span>
+                {unreadCount > 0 && (
+                  <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-black flex items-center justify-center shadow-xs">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </button>
 
                 {/* Notifications Dropdown Modal / Popover */}
                 {isNotificationsOpen && (
-                  <div className="fixed sm:absolute inset-x-2 top-14 sm:inset-x-auto sm:top-full sm:mt-2 sm:right-0 sm:w-80 md:w-96 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 z-50 overflow-hidden flex flex-col max-h-[80vh] sm:max-h-[480px]">
+                  <div className="fixed sm:absolute inset-x-2 top-12 sm:inset-x-auto sm:top-full sm:mt-2 ltr:sm:right-0 rtl:sm:left-0 sm:w-80 md:w-96 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 z-[80] overflow-hidden flex flex-col max-h-[80vh] sm:max-h-[480px]">
                     {/* Dropdown Header */}
                     <div className="p-3 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
                       <div className="flex items-center gap-2">
@@ -1262,350 +1346,19 @@ export const HeaderAndStats: React.FC<HeaderAndStatsProps> = ({
               <button
                 type="button"
                 onClick={onLogoutRep}
-                className="p-1.5 xs:p-2 sm:p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold flex items-center justify-center transition-all cursor-pointer shadow-2xs shrink-0"
-                title={isAr ? 'خروج / تبديل الحساب (المدير والمندوبين)' : 'Logout / Switch Account'}
+                className={`px-2.5 py-1 rounded-xl border text-[11px] font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-2xs shrink-0 ${
+                  inTitleBar
+                    ? 'bg-rose-600/90 hover:bg-rose-500 text-white border-rose-400/70'
+                    : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                }`}
+                title={isAr ? 'خروج / تبديل الحساب' : 'Logout / Switch Account'}
               >
-                <LogOut className="w-3.5 h-3.5 xs:w-4 xs:h-4" />
-                <span className="hidden sm:inline text-xs mr-1">{isAr ? 'خروج' : 'Logout'}</span>
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{isAr ? 'خروج' : 'Logout'}</span>
               </button>
           </div>
         </div>
-
-        {/* Controls when inside Customers tab (or Home desktop workspace) */}
-        {(activeTab === 'customers' || activeTab === 'home') && (
-          <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 pt-0.5">
-            {/* Customer List Selector (اختيار قائمة) */}
-            {onSelectListId && (
-              <div className="relative w-full md:w-72 shrink-0" ref={listDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsListDropdownOpen((prev) => !prev)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2 rounded-xl border text-xs font-black transition-all cursor-pointer shadow-2xs ${
-                    selectedListId !== 'all'
-                      ? 'bg-[#134e4a] text-white border-teal-600'
-                      : 'bg-slate-50/90 dark:bg-slate-800/90 text-slate-800 dark:text-slate-200 border-slate-200/90 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 truncate">
-                    <Layers className="w-4 h-4 text-teal-600/80 shrink-0" />
-                    <span className="text-slate-500 dark:text-slate-400 font-bold">{isAr ? 'اختيار قائمة:' : 'Select List:'}</span>
-                    <span className="font-black text-slate-900 dark:text-white truncate">{selectedListLabel}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200/60 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-extrabold">
-                      {selectedListId === 'all' ? contracts.length : (listCounts[selectedListId] || 0)}
-                    </span>
-                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${isListDropdownOpen ? 'rotate-180' : ''}`} />
-                  </div>
-                </button>
-
-                {/* Dropdown Menu */}
-                {isListDropdownOpen && (
-                  <div className="absolute top-full right-0 left-0 mt-1.5 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-1.5 max-h-72 overflow-y-auto space-y-1 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="px-2.5 py-1 text-[10px] font-black text-slate-400 border-b border-slate-100 dark:border-slate-700/60 mb-1">
-                      {isAr ? 'اختيار قائمة الزبائن' : 'Select Customer List'}
-                    </div>
-
-                    {/* All Lists Option */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectListId('all');
-                        setIsListDropdownOpen(false);
-                      }}
-                      className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs text-right cursor-pointer transition-colors ${
-                        selectedListId === 'all'
-                          ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-black border border-teal-200 dark:border-teal-800/80'
-                          : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 truncate">
-                        <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                        <span>{isAr ? 'جميع القوائم' : 'All Lists'}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-extrabold">
-                          {contracts.length}
-                        </span>
-                        {selectedListId === 'all' && <Check className="w-3.5 h-3.5 text-teal-600" />}
-                      </div>
-                    </button>
-
-                    <div className="h-px bg-slate-100 dark:bg-slate-700 my-1" />
-
-                    {/* Individual Lists */}
-                    {visibleLists.length === 0 ? (
-                      <div className="px-3 py-2 text-center text-xs text-slate-400 font-bold">
-                        {isAr ? 'لا توجد قوائم مخصصة' : 'No lists available'}
-                      </div>
-                    ) : (
-                      visibleLists.map((list) => {
-                        const isSelected = selectedListId === list.id;
-                        const count = listCounts[list.id] || 0;
-                        return (
-                          <button
-                            key={list.id}
-                            type="button"
-                            onClick={() => {
-                              onSelectListId(list.id);
-                              setIsListDropdownOpen(false);
-                            }}
-                            className={`flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs text-right cursor-pointer transition-colors ${
-                              isSelected
-                                ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-black border border-teal-200 dark:border-teal-800/80'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 truncate">
-                              <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" />
-                              <span className="truncate">{list.name}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-extrabold">
-                                {count}
-                              </span>
-                              {isSelected && <Check className="w-3.5 h-3.5 text-teal-600" />}
-                            </div>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Search Input */}
-            <div className="relative flex-1 min-w-0">
-              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none flex items-center justify-center">
-                <Search className="w-3.5 h-3.5" />
-              </div>
-              <input
-                ref={searchInputRef}
-                type="text"
-                defaultValue={searchQuery}
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                onCompositionStart={() => {
-                  isSearchComposingRef.current = true;
-                }}
-                onCompositionEnd={(e) => {
-                  isSearchComposingRef.current = false;
-                  const val = e.currentTarget.value;
-                  setLocalSearch(val);
-                  if (searchDebounceTimerRef.current) {
-                    clearTimeout(searchDebounceTimerRef.current);
-                  }
-                  searchDebounceTimerRef.current = setTimeout(() => {
-                    lastPropagatedSearchRef.current = val;
-                    onSearchChange(val);
-                  }, 100);
-                }}
-                onChange={(e) => {
-                  const val = e.currentTarget.value;
-                  setLocalSearch(val);
-                  const isComposingNow = Boolean((e.nativeEvent as InputEvent)?.isComposing || isSearchComposingRef.current);
-                  if (searchDebounceTimerRef.current) {
-                    clearTimeout(searchDebounceTimerRef.current);
-                  }
-                  searchDebounceTimerRef.current = setTimeout(() => {
-                    const latestVal = searchInputRef.current ? searchInputRef.current.value : val;
-                    lastPropagatedSearchRef.current = latestVal;
-                    onSearchChange(latestVal);
-                  }, isComposingNow ? 260 : 180);
-                }}
-                placeholder={isAr ? 'البحث عن زبون أو رقم هاتف...' : 'Search customer or phone...'}
-                className="w-full pr-8 pl-8 py-2 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-white/60 dark:bg-slate-900/60 hover:bg-white/80 dark:hover:bg-slate-900/80 backdrop-blur-md text-slate-900 dark:text-slate-100 text-xs font-bold focus:outline-none focus:border-teal-500 text-center sm:text-right shadow-xs transition-all"
-              />
-              {localSearch && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (searchDebounceTimerRef.current) {
-                      clearTimeout(searchDebounceTimerRef.current);
-                    }
-                    isSearchComposingRef.current = false;
-                    lastPropagatedSearchRef.current = '';
-                    setLocalSearch('');
-                    if (searchInputRef.current) {
-                      searchInputRef.current.value = '';
-                      searchInputRef.current.focus();
-                    }
-                    onSearchChange('');
-                  }}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer flex items-center justify-center"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
       </div>
-
-      {/* Dedicated Safe My Profile Photo Modal (No Reps List Exposure) */}
-      {isMyPhotoModalOpen && currentRep && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-sm overflow-hidden text-right">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between p-4 border-b border-slate-100 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/80">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
-                  <Camera className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
-                    {isAr ? 'الصورة الشخصية للحساب' : 'Profile Photo'}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">
-                    {currentRep.name}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMyPhotoModalOpen(false);
-                  setPhotoFeedback(null);
-                }}
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-5 flex flex-col items-center text-center space-y-4">
-              {/* Large Avatar Preview */}
-              <div className="relative group">
-                {currentRep.avatarUrl ? (
-                  <img
-                    src={currentRep.avatarUrl}
-                    alt={currentRep.name}
-                    referrerPolicy="no-referrer"
-                    className="w-28 h-28 rounded-3xl object-cover border-4 border-indigo-500 shadow-lg"
-                  />
-                ) : (
-                  <div
-                    className={`w-28 h-28 rounded-3xl flex items-center justify-center font-black text-4xl text-white shadow-lg border-4 border-indigo-300 dark:border-indigo-700 ${
-                      currentRep.role === 'admin'
-                        ? 'bg-amber-500'
-                        : currentRep.role === 'supervisor'
-                        ? 'bg-purple-600'
-                        : 'bg-sky-500'
-                    }`}
-                  >
-                    {currentRep.name ? currentRep.name.trim().charAt(0) : <User className="w-12 h-12" />}
-                  </div>
-                )}
-
-                {isProcessingPhoto && (
-                  <div className="absolute inset-0 bg-black/60 rounded-3xl flex items-center justify-center">
-                    <span className="w-7 h-7 border-3 border-white border-t-transparent rounded-full animate-spin" />
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <h4 className="font-black text-base text-slate-900 dark:text-slate-100">
-                  {currentRep.name}
-                </h4>
-                <div className="mt-1 flex items-center justify-center gap-1.5">
-                  <span
-                    className={`text-[11px] px-2.5 py-0.5 rounded-full font-black ${
-                      currentRep.role === 'admin'
-                        ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300 border border-amber-300'
-                        : currentRep.role === 'supervisor'
-                        ? 'bg-purple-100 text-purple-900 dark:bg-purple-950 dark:text-purple-300 border border-purple-300'
-                        : 'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-300 border border-sky-300'
-                    }`}
-                  >
-                    {currentRep.role === 'admin'
-                      ? (isAr ? 'المدير العام' : 'Admin')
-                      : currentRep.role === 'supervisor'
-                      ? (isAr ? 'مسؤول النظام' : 'Supervisor')
-                      : (isAr ? 'مندوب مبيعات' : 'Sales Rep')}
-                  </span>
-                </div>
-              </div>
-
-              {/* Status/Feedback Message */}
-              {photoFeedback && (
-                <div
-                  className={`w-full px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 animate-in fade-in ${
-                    photoFeedback.type === 'success'
-                      ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-200'
-                      : 'bg-rose-50 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300 border border-rose-200'
-                  }`}
-                >
-                  {photoFeedback.type === 'success' ? (
-                    <Check className="w-4 h-4 text-emerald-600" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600" />
-                  )}
-                  <span>{photoFeedback.message}</span>
-                </div>
-              )}
-
-              {/* Actions */}
-              <div className="w-full space-y-2 pt-1">
-                <label className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-98 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all">
-                  <Camera className="w-4 h-4" />
-                  <span>{isAr ? 'التقاط بالكاميرا / اختيار صورة' : 'Take / Upload Photo'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    disabled={isProcessingPhoto}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleDirectUploadPhoto(file);
-                    }}
-                  />
-                </label>
-
-                {currentRep.avatarUrl && (
-                  <button
-                    type="button"
-                    disabled={isProcessingPhoto}
-                    onClick={handleRemovePhoto}
-                    className="w-full py-2 px-4 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{isAr ? 'إزالة صورتي والرجوع للافتراضي' : 'Remove Photo'}</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Security Privacy Notice */}
-              <p className="text-[10px] text-slate-400 font-medium leading-relaxed">
-                {isAr
-                  ? '🔒 تغيير الصورة يتم مباشرة على حسابك الشخصي فقط دون الحاجة للدخول إلى إدارة المندوبين.'
-                  : '🔒 Profile photo is updated directly on your personal account safely.'}
-              </p>
-
-              {/* Discreet Link for Admins/Supervisors ONLY */}
-              {(currentRep.role === 'admin' || currentRep.role === 'supervisor') && onOpenRepsModal && (
-                <div className="w-full pt-3 border-t border-slate-100 dark:border-slate-700/80">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMyPhotoModalOpen(false);
-                      onOpenRepsModal();
-                    }}
-                    className="text-[11px] font-extrabold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 flex items-center justify-center gap-1.5 w-full py-1.5 cursor-pointer"
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>{isAr ? 'إدارة جميع المندوبين (خاص بالمدير)' : 'Manage Representatives (Admin)'}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Dedicated Quick Edit Modal for Excess Payment directly from Notification */}
       {quickExcessEdit && (

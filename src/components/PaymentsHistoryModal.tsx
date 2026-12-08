@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Receipt, Printer, Edit2, Trash2, Calendar, Filter, Search, FolderKanban, CheckSquare, Square, Zap, Lock, ShieldCheck, ChevronDown } from 'lucide-react';
+import { X, Receipt, Printer, Edit2, Trash2, Calendar, Search, CheckSquare, Square, ShieldCheck, ChevronDown, Users, Wallet, FileSpreadsheet, FileText } from 'lucide-react';
 import { PaymentRecord, Language, SalesRepresentative, InstallmentContract, CustomerList } from '../types';
 import { numberToArabicWords } from '../lib/tafqeet';
 import { DEFAULT_DUPLICATE_RECEIPT_WARNING } from '../lib/bluetoothPrinter';
@@ -7,6 +7,9 @@ import { formatPaymentDateTime, formatPaymentTime, getLocalDateString } from '..
 import { normalizeEntityName } from '../lib/nameHelpers';
 import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
 import { registerBackHandler } from '../lib/backButtonManager';
+import { RepsPaymentsSummaryBox } from './RepsPaymentsSummaryBox';
+import { exportToExcelFile } from '../lib/excelExportHelper';
+import { exportCustomerPaymentsToPdf } from '../lib/pdfExportHelper';
 
 interface PaymentsHistoryModalProps {
   isOpen: boolean;
@@ -14,6 +17,9 @@ interface PaymentsHistoryModalProps {
   payments: PaymentRecord[];
   contracts?: InstallmentContract[];
   customerLists?: CustomerList[];
+  reps?: SalesRepresentative[];
+  selectedListId?: string;
+  initialSubTab?: 'customers' | 'reps';
   customerFilterId?: string | null;
   lang: Language;
   currentRep?: SalesRepresentative | null;
@@ -31,6 +37,9 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
   payments,
   contracts = [],
   customerLists = [],
+  reps = [],
+  selectedListId = 'all',
+  initialSubTab = 'customers',
   customerFilterId,
   lang,
   currentRep,
@@ -81,6 +90,7 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
     });
   }, [isOpen]);
 
+  const [activeSubTab, setActiveSubTab] = useState<'customers' | 'reps'>('customers');
   const [filterListId, setFilterListId] = useState<string>('all');
   const [startDate, setStartDate] = useState<string>(() => getLocalDateString());
   const [endDate, setEndDate] = useState<string>(() => getLocalDateString());
@@ -119,13 +129,18 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      setActiveSubTab('customers');
       setSelectedPaymentIds([]);
       setConfirmBulkDelete(false);
       setIsBulkDeleting(false);
       setIsBulkUpdatingDate(false);
       setEditingPayment(null);
+    } else if (customerFilterId) {
+      setActiveSubTab('customers');
+    } else {
+      setActiveSubTab(initialSubTab || 'customers');
     }
-  }, [isOpen]);
+  }, [isOpen, customerFilterId, initialSubTab]);
 
   if (!isOpen) return null;
 
@@ -289,8 +304,84 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
       : 0;
   const isExcess = excessAmount > 0;
 
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+
   const formatMoney = (val: number | undefined | null) => {
     return (Number(val) || 0).toLocaleString('en-US') + (isAr ? ' د.ع' : ' IQD');
+  };
+
+  const handleExportPaymentsExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+    try {
+      const headers = [
+        isAr ? 'التسلسل' : '#',
+        isAr ? 'اسم الزبون' : 'Customer Name',
+        isAr ? 'المبلغ المدفوع' : 'Amount Paid',
+        isAr ? 'التاريخ والوقت' : 'Date & Time',
+        isAr ? 'المحصل / المندوب' : 'Collector / Rep',
+        isAr ? 'القائمة' : 'List',
+        isAr ? 'الملاحظات' : 'Note',
+      ];
+      const rows: (string | number)[][] = filtered.map((p, idx) => {
+        const contract = resolveContractForPayment(p);
+        const lName = contract?.listName || (contract?.listId ? listMap.get(contract.listId)?.name : '') || '';
+        const cName = p.customerName || contract?.customerName || '';
+        return [
+          idx + 1,
+          cName,
+          Number(p.amountPaid ?? (p as any).amount ?? 0) || 0,
+          formatPaymentDateTime(p, isAr),
+          p.repName || '',
+          lName,
+          p.note || '',
+        ];
+      });
+      rows.push([
+        '',
+        isAr ? 'المجموع الكلي' : 'Total',
+        totalSum,
+        `${filtered.length} ${isAr ? 'تسديد' : 'payments'}`,
+        '',
+        '',
+        '',
+      ]);
+      const baseName = customerFilterId
+        ? `تسديدات_${(activeContract?.customerName || customerFilterId).replace(/[\\/:*?"<>|]/g, '_')}`
+        : `سجل_تسديدات_الزبائن_${startDate || 'بداية'}_${endDate || 'اليوم'}`;
+      await exportToExcelFile({
+        filename: baseName,
+        sheets: [
+          {
+            sheetName: isAr ? 'تسديدات الزبائن' : 'Customer Payments',
+            headers,
+            rows,
+          },
+        ],
+        title: isAr ? 'سجل تسديدات الزبائن' : 'Customer Payments Log',
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  const handleExportCustomerPdf = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const displayName = activeContract?.customerName || filtered[0]?.customerName || customerFilterId || (isAr ? 'الزبون' : 'Customer');
+      const lName = activeContract?.listName || (activeContract?.listId ? listMap.get(activeContract.listId)?.name : undefined);
+      await exportCustomerPaymentsToPdf({
+        customerName: displayName,
+        contract: activeContract,
+        payments: filtered,
+        lang,
+        listName: lName,
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   return (
@@ -299,25 +390,101 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
         className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-6xl xl:max-w-7xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Compact Top Bar without big title */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/80">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-black text-slate-700 dark:text-slate-300">
-              {isAr ? 'إجمالي المقبوضات:' : 'Total Received:'}
-            </span>
-            <span className="px-2.5 py-0.5 rounded-lg bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-200 text-xs font-black dir-ltr">
-              {formatMoney(totalSum)} ({filtered.length})
-            </span>
+        {/* Compact Top Bar with Sub-Buttons (تسديدات الزبائن / تسديدات المندوبين) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-100 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/80">
+          <div className="flex flex-wrap items-center gap-2">
+            {!customerFilterId && (
+              <div className="inline-flex items-center rounded-xl bg-slate-200/80 dark:bg-slate-900/70 p-0.5 border border-slate-300/70 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('customers')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+                    activeSubTab === 'customers'
+                      ? 'bg-[#134e4a] text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تسديدات الزبائن' : 'Customer Payments'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('reps')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+                    activeSubTab === 'reps'
+                      ? 'bg-[#134e4a] text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تسديدات المندوبين' : 'Reps Payments'}</span>
+                </button>
+              </div>
+            )}
+
+            {activeSubTab === 'customers' && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-black text-slate-700 dark:text-slate-300">
+                  {isAr ? 'إجمالي المقبوضات:' : 'Total Received:'}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-lg bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-200 text-xs font-black dir-ltr">
+                  {formatMoney(totalSum)} ({filtered.length})
+                </span>
+              </div>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {activeSubTab === 'customers' && (
+              <button
+                type="button"
+                onClick={handleExportPaymentsExcel}
+                disabled={isExportingExcel || filtered.length === 0}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+                title={isAr ? 'سحب سجل التسديدات كملف Excel' : 'Export Payments to Excel'}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{isExportingExcel ? (isAr ? 'جاري...' : 'Exporting...') : (isAr ? 'سحب ملف اكسل' : 'Export Excel')}</span>
+              </button>
+            )}
+
+            {customerFilterId && (
+              <button
+                type="button"
+                onClick={handleExportCustomerPdf}
+                disabled={isExportingPdf}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+                title={isAr ? 'سحب تسديدات الزبون كملف PDF' : 'Export Customer Payments as PDF'}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{isExportingPdf ? (isAr ? 'جاري...' : 'Exporting...') : (isAr ? 'سحب ملف PDF' : 'Export PDF')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
+
+        {!customerFilterId && activeSubTab === 'reps' ? (
+          <div className="p-3 sm:p-4 overflow-y-auto flex-1 bg-slate-50/50 dark:bg-slate-900/30">
+            <RepsPaymentsSummaryBox
+              currentRep={currentRep || null}
+              reps={reps}
+              payments={payments}
+              contracts={contracts}
+              customerLists={customerLists}
+              selectedListId={selectedListId}
+              lang={lang}
+            />
+          </div>
+        ) : (
+          <>
 
         {/* Filters Bar or Customer Info Header */}
         {customerFilterId ? (
@@ -1002,6 +1169,8 @@ export const PaymentsHistoryModal: React.FC<PaymentsHistoryModalProps> = ({
               </div>
             </div>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>

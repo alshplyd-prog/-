@@ -901,7 +901,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              <span>{isExportingExcel ? (isAr ? 'جاري...' : 'Exporting...') : 'Excel'}</span>
+              <span>{isExportingExcel ? (isAr ? 'جاري التصدير...' : 'Exporting...') : (isAr ? 'سحب ملف اكسل' : 'Export Excel')}</span>
             </button>
             <button
               type="button"

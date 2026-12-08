@@ -27,6 +27,8 @@ interface ContractCardProps {
   showExpandToggle?: boolean;
   onSettleExcess?: (contractId: string, customerName?: string) => void;
   distanceMeters?: number | null;
+  isSelected?: boolean;
+  onToggleSelect?: (contractId: string) => void;
 }
 
 const ContractCardInner: React.FC<ContractCardProps> = ({
@@ -49,6 +51,8 @@ const ContractCardInner: React.FC<ContractCardProps> = ({
   showExpandToggle,
   onSettleExcess,
   distanceMeters,
+  isSelected = false,
+  onToggleSelect,
 }) => {
   const isAr = lang === 'ar';
   const [showMoveModal, setShowMoveModal] = useState(false);
@@ -111,11 +115,29 @@ const ContractCardInner: React.FC<ContractCardProps> = ({
 
   return (
     <div
-      className="contract-card-perf h-full flex flex-col justify-between bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-2xl p-3 sm:p-3.5 shadow-xs hover:border-teal-400 dark:hover:border-teal-500 transition-colors gap-2.5 dir-rtl relative"
+      className={`contract-card-perf h-full flex flex-col justify-between rounded-2xl p-3 sm:p-3.5 shadow-xs transition-colors gap-2.5 dir-rtl relative border-2 ${
+        isSelected
+          ? 'bg-teal-50/60 dark:bg-teal-950/40 border-teal-600 ring-2 ring-teal-500/35'
+          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-teal-400 dark:hover:border-teal-500'
+      }`}
     >
-      {/* Top Header Row with Action Menu if edit or delete provided */}
+      {/* Top Header Row with Selection Checkbox + List Badge + Action Menu */}
       <div className="flex items-center justify-between pb-1.5 border-b border-slate-100 dark:border-slate-700/60">
         <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+          {onToggleSelect && (
+            <label
+              className="inline-flex items-center justify-center cursor-pointer shrink-0 p-0.5 rounded-md hover:bg-teal-50 dark:hover:bg-teal-900/40"
+              onClick={(e) => e.stopPropagation()}
+              title={isAr ? 'تحديد الزبون للنقل أو الحذف' : 'Select customer'}
+            >
+              <input
+                type="checkbox"
+                checked={isSelected}
+                onChange={() => onToggleSelect(contract.id)}
+                className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer accent-teal-600"
+              />
+            </label>
+          )}
           <span className="text-[11px] font-black px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 truncate">
             {contract.listName || (isAr ? 'عقد عام' : 'General')}
           </span>

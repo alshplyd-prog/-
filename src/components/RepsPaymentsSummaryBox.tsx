@@ -9,6 +9,7 @@ import { getPaymentFormattedDateAndTime, getLocalDateString } from '../lib/dateU
 import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
 import { normalizeEntityName } from '../lib/nameHelpers';
 import { registerBackHandler } from '../lib/backButtonManager';
+import { exportToExcelFile } from '../lib/excelExportHelper';
 
 interface RepsPaymentsSummaryBoxProps {
   currentRep: SalesRepresentative | null;
@@ -235,6 +236,105 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
 
     // Direct Instant Print for single collection receipt
     directPrintReceipt(receipt as any);
+  };
+
+  const [isExportingRepsExcel, setIsExportingRepsExcel] = useState(false);
+
+  const handleExportAllRepsExcel = async () => {
+    if (isExportingRepsExcel) return;
+    setIsExportingRepsExcel(true);
+    try {
+      const summaryHeaders = [
+        isAr ? 'اسم المندوب' : 'Rep Name',
+        isAr ? 'عدد التسديدات' : 'Payments Count',
+        isAr ? 'إجمالي التحصيلات' : 'Total Collected',
+        isAr ? 'الديون المتبقية بالذمة' : 'Remaining Debts',
+      ];
+      const summaryRows: (string | number)[][] = activeRepStats.map((rs) => [
+        rs.rep.name,
+        rs.paymentsCount,
+        rs.totalCollected,
+        rs.totalDebt,
+      ]);
+      summaryRows.push([
+        isAr ? 'المجموع الكلي' : 'Grand Total',
+        activeRepStats.reduce((s, r) => s + r.paymentsCount, 0),
+        grandTotal,
+        grandTotalDebt,
+      ]);
+
+      const detailHeaders = [
+        isAr ? 'المندوب' : 'Rep Name',
+        isAr ? 'اسم الزبون' : 'Customer Name',
+        isAr ? 'المبلغ' : 'Amount',
+        isAr ? 'التاريخ والوقت' : 'Date & Time',
+        isAr ? 'الملاحظة' : 'Note',
+      ];
+      const detailRows: (string | number)[][] = [];
+      activeRepStats.forEach((rs) => {
+        rs.repPayments.forEach((p) => {
+          const { dateStr, timeStr, cleanNote } = getPaymentFormattedDateAndTime(p, isAr);
+          detailRows.push([
+            rs.rep.name,
+            p.customerName || '',
+            Number(p.amountPaid ?? (p as any).amount ?? 0) || 0,
+            `${dateStr} ${timeStr}`.trim(),
+            cleanNote || '',
+          ]);
+        });
+      });
+
+      await exportToExcelFile({
+        filename: `تسديدات_المندوبين_${startDate || 'بداية'}_${endDate || 'اليوم'}`,
+        sheets: [
+          {
+            sheetName: isAr ? 'ملخص المندوبين' : 'Reps Summary',
+            headers: summaryHeaders,
+            rows: summaryRows,
+          },
+          {
+            sheetName: isAr ? 'تفاصيل تسديدات المندوبين' : 'Rep Payments Detail',
+            headers: detailHeaders,
+            rows: detailRows,
+          },
+        ],
+        title: isAr ? 'كشف تسديدات المندوبين' : 'Reps Payments Summary',
+      });
+    } finally {
+      setIsExportingRepsExcel(false);
+    }
+  };
+
+  const handleExportSingleRepExcel = async (rep: SalesRepresentative, repPayments: PaymentRecord[], totalCollected: number) => {
+    if (isExportingRepsExcel) return;
+    setIsExportingRepsExcel(true);
+    try {
+      const headers = [
+        isAr ? 'التسلسل' : '#',
+        isAr ? 'اسم الزبون' : 'Customer Name',
+        isAr ? 'المبلغ المستلم' : 'Amount',
+        isAr ? 'التاريخ والوقت' : 'Date & Time',
+        isAr ? 'الملاحظة' : 'Note',
+      ];
+      const rows: (string | number)[][] = repPayments.map((p, idx) => {
+        const { dateStr, timeStr, cleanNote } = getPaymentFormattedDateAndTime(p, isAr);
+        return [
+          idx + 1,
+          p.customerName || '',
+          Number(p.amountPaid ?? (p as any).amount ?? 0) || 0,
+          `${dateStr} ${timeStr}`.trim(),
+          cleanNote || '',
+        ];
+      });
+      rows.push(['', isAr ? 'المجموع الكلي' : 'Total', totalCollected, `${repPayments.length} ${isAr ? 'تسديد' : 'payments'}`, '']);
+      await exportToExcelFile({
+        filename: `تسديدات_${(rep.name || 'المندوب').replace(/[\\/:*?"<>|]/g, '_')}_${startDate || 'بداية'}_${endDate || 'اليوم'}`,
+        sheets: [{ sheetName: rep.name || 'Rep', headers, rows }],
+        title: isAr ? `تسديدات المندوب ${rep.name}` : `Rep ${rep.name} Payments`,
+      });
+    } finally {
+      setIsExportingRepsExcel(false);
+    }
   };
 
   const visibleListIds = new Set(visibleLists.map((l) => l.id));
@@ -493,15 +593,27 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
           )}
 
           {activeRepStats.length > 0 && (
-            <button
-              type="button"
-              onClick={() => handlePrintAllRepsSummary(grandTotal, activeRepStats)}
-              className="py-1 px-2.5 rounded-lg text-[11px] sm:text-xs font-black text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-600 hover:text-white border border-teal-300 dark:border-teal-800 cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all shadow-2xs mr-auto"
-              title={isAr ? 'طباعة كشف إجمالي تسديدات جميع المندوبين' : 'Print All Reps Collections Summary'}
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{isAr ? 'طباعة كشف شامل' : 'Print Report'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 mr-auto shrink-0">
+              <button
+                type="button"
+                onClick={handleExportAllRepsExcel}
+                disabled={isExportingRepsExcel}
+                className="py-1 px-2.5 rounded-lg text-[11px] sm:text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all shadow-2xs"
+                title={isAr ? 'سحب كشف تسديدات المندوبين كملف Excel' : 'Export Reps Payments Excel'}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{isExportingRepsExcel ? (isAr ? 'جاري...' : 'Exporting...') : (isAr ? 'سحب ملف اكسل' : 'Export Excel')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrintAllRepsSummary(grandTotal, activeRepStats)}
+                className="py-1 px-2.5 rounded-lg text-[11px] sm:text-xs font-black text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-600 hover:text-white border border-teal-300 dark:border-teal-800 cursor-pointer flex items-center justify-center gap-1.5 shrink-0 transition-all shadow-2xs"
+                title={isAr ? 'طباعة كشف إجمالي تسديدات جميع المندوبين' : 'Print All Reps Collections Summary'}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{isAr ? 'طباعة كشف شامل' : 'Print Report'}</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -621,6 +733,16 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleExportSingleRepExcel(activeRepStat.rep, activeRepStat.repPayments, activeRepStat.totalCollected)}
+              disabled={isExportingRepsExcel}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-black inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer active:scale-95"
+              title={isAr ? 'سحب تسديدات المندوب كملف Excel' : 'Export Rep Excel'}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{isAr ? 'سحب ملف اكسل' : 'Excel'}</span>
+            </button>
             <button
               type="button"
               onClick={() => handlePrintRepReceipt(activeRepStat.rep, activeRepStat.totalCollected, activeRepStat.paymentsCount, activeRepStat.repPayments)}

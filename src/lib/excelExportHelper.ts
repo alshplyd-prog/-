@@ -111,8 +111,18 @@ export async function exportToExcelFile({
       }
     }
 
-    // 4. Web Share API with File object (Modern Mobile Web / Android Chrome)
-    if (typeof navigator !== 'undefined' && navigator.share && typeof File !== 'undefined') {
+    const isMobileDevice =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+
+    // 4. Web Share API with File object (Mobile Web / Android Chrome only — never intercept Windows Desktop)
+    if (
+      isMobileDevice &&
+      !(typeof window !== 'undefined' && (window as any).electronAPI) &&
+      typeof navigator !== 'undefined' &&
+      navigator.share &&
+      typeof File !== 'undefined'
+    ) {
       try {
         const file = new File([blob], cleanFilename, { type: mimeType });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -131,7 +141,29 @@ export async function exportToExcelFile({
       }
     }
 
-    // 5. Clipboard Fallback
+    // 5. Blob URL Download (Primary method on Windows Desktop / Electron / Web Browsers)
+    try {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = cleanFilename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        try {
+          if (document.body.contains(link)) {
+            document.body.removeChild(link);
+          }
+          URL.revokeObjectURL(url);
+        } catch (e) {}
+      }, 2500);
+      return { success: true, method: 'blob_download' };
+    } catch (blobErr) {
+      console.warn('Blob URL download failed:', blobErr);
+    }
+
+    // 6. Clipboard Fallback (Only if Blob download failed)
     try {
       const tsvContent = sheets
         .map((s) => [`--- ${s.sheetName} ---`, s.headers.join('\t'), ...s.rows.map((r) => r.join('\t'))].join('\n'))
@@ -141,28 +173,7 @@ export async function exportToExcelFile({
         return { success: true, method: 'clipboard_copy' };
       }
     } catch (clipErr) {
-      console.warn('Clipboard writeText unavailable or permission denied, using Blob URL fallback:', clipErr);
-    }
-
-    // 6. Blob URL fallback (For desktop web or iframe where clipboard permission is restricted)
-    try {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = cleanFilename;
-      link.target = '_blank';
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      setTimeout(() => {
-        try {
-          document.body.removeChild(link);
-          URL.revokeObjectURL(url);
-        } catch (e) {}
-      }, 2000);
-      return { success: true, method: 'blob_download' };
-    } catch (blobErr) {
-      console.warn('Blob URL fallback failed:', blobErr);
+      console.warn('Clipboard writeText unavailable or permission denied:', clipErr);
     }
 
     return { success: false, method: 'none', error: 'جميع طرق التصدير والمشاركة غير مدعومة على هذا المتصفح' };
