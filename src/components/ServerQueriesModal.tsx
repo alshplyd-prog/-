@@ -127,11 +127,6 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
     setLoading(true);
     setError(null);
     try {
-      if (onRefreshApp) {
-        await Promise.resolve(onRefreshApp()).catch(() => {});
-        await new Promise((r) => setTimeout(r, 260));
-      }
-
       let lastErr: any = null;
       for (let attempt = 0; attempt <= retryCount; attempt++) {
         try {
@@ -159,34 +154,12 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
               const custRem = Number(json.customers.totalRemaining) || 0;
               const contPaid = Number(json.contracts.totalPaidAmount) || 0;
               const contRem = Number(json.contracts.totalRemainingBalance) || 0;
-              const isStaleCustomersSummary =
-                json.customers.registeredCount === undefined ||
-                Math.abs(custPaid - contPaid) > 0.01 ||
-                Math.abs(custRem - contRem) > 0.01;
-
-              if (isStaleCustomersSummary) {
-                let uniqueServerCusts = Number(json.contracts.total || 0);
-                try {
-                  const contRes = await fetchWithFallback('/api/contracts', {
-                    headers: { 'Cache-Control': 'no-cache' }
-                  }, 10000);
-                  if (contRes.ok) {
-                    const contJson = await contRes.json().catch(() => null);
-                    if (Array.isArray(contJson) && contJson.length > 0) {
-                      const uniq = new Set(
-                        contJson
-                          .map((c: any) => normalizeEntityName(c?.customerName))
-                          .filter(Boolean)
-                      ).size;
-                      if (uniq > 0) uniqueServerCusts = uniq;
-                    }
-                  }
-                } catch {}
-
+              const custCount = Number(json.customers.total) || 0;
+              const contCount = Number(json.contracts.total) || 0;
+              if (Math.abs(custPaid - contPaid) > 0.01 || Math.abs(custRem - contRem) > 0.01 || custCount !== contCount) {
                 json.customers = {
                   ...json.customers,
-                  registeredCount: json.customers.registeredCount ?? json.customers.total,
-                  total: uniqueServerCusts,
+                  total: contCount > 0 ? contCount : custCount,
                   totalPaid: contPaid,
                   totalRemaining: contRem,
                 };
@@ -231,12 +204,8 @@ export const ServerQueriesModal: React.FC<ServerQueriesModalProps> = ({
   const localPaidAmount = appContracts.reduce((sum, c) => sum + (Number(c.totalPaid) || 0), 0);
   const localRemainingAmount = appContracts.reduce((sum, c) => sum + (Number(c.remainingBalance) || 0), 0);
 
-  const uniqueLocalCustomersCount = new Set(
-    appContracts
-      .map((c) => normalizeEntityName(c.customerName))
-      .filter(Boolean)
-  ).size;
-  const displayLocalCustomersCount = uniqueLocalCustomersCount;
+  const uniqueLocalCustomersCount = localContractsCount;
+  const displayLocalCustomersCount = localContractsCount;
 
   const validAppContractIds = new Set(appContracts.map((c) => String(c.id || '').trim()).filter(Boolean));
   const cleanAppPayments = appPayments.filter((p: any) => {

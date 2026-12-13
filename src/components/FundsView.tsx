@@ -25,6 +25,7 @@ import { CashFund, CustomerList, FundTransaction, InstallmentContract, Language,
 import { ActionMenu } from './ActionMenu';
 import { hasDuplicateName, deduplicateEntitiesByName, normalizeEntityName } from '../lib/nameHelpers';
 import { registerBackHandler } from '../lib/backButtonManager';
+import { DateField } from './DateField';
 
 interface FundsViewProps {
   funds: CashFund[];
@@ -1083,31 +1084,31 @@ export const FundsView: React.FC<FundsViewProps> = ({
 
               {/* Date pickers */}
               <div className="flex items-center gap-1.5">
-                <div className="relative flex items-center justify-between gap-1 bg-slate-50 dark:bg-slate-900 px-1.5 sm:px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 min-w-0">
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold shrink-0 pointer-events-none">{isAr ? 'من:' : 'From:'}</span>
-                  <span className="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-xs text-slate-800 dark:text-slate-200 tracking-tighter whitespace-nowrap shrink-0 text-left pointer-events-none leading-none" dir="ltr">
-                    {startDate ? startDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-                  </span>
-                  <input
-                    type="date"
+                <div className="flex-1 min-w-[125px]">
+                  <DateField
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
+                    onChange={setStartDate}
+                    prefixLabel={isAr ? 'من:' : 'From:'}
+                    showIcon={false}
+                    isAr={isAr}
                     title={isAr ? 'من تاريخ' : 'From Date'}
+                    className="bg-slate-50 dark:bg-slate-900 px-1.5 sm:px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700"
+                    labelClassName="text-[10px] text-slate-500 dark:text-slate-400 font-bold"
+                    textClassName="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-xs text-slate-800 dark:text-slate-200 tracking-tighter whitespace-nowrap text-left"
                   />
                 </div>
 
-                <div className="relative flex items-center justify-between gap-1 bg-slate-50 dark:bg-slate-900 px-1.5 sm:px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 min-w-0">
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold shrink-0 pointer-events-none">{isAr ? 'إلى:' : 'To:'}</span>
-                  <span className="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-xs text-slate-800 dark:text-slate-200 tracking-tighter whitespace-nowrap shrink-0 text-left pointer-events-none leading-none" dir="ltr">
-                    {endDate ? endDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-                  </span>
-                  <input
-                    type="date"
+                <div className="flex-1 min-w-[125px]">
+                  <DateField
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
+                    onChange={setEndDate}
+                    prefixLabel={isAr ? 'إلى:' : 'To:'}
+                    showIcon={false}
+                    isAr={isAr}
                     title={isAr ? 'إلى تاريخ' : 'To Date'}
+                    className="bg-slate-50 dark:bg-slate-900 px-1.5 sm:px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700"
+                    labelClassName="text-[10px] text-slate-500 dark:text-slate-400 font-bold"
+                    textClassName="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-xs text-slate-800 dark:text-slate-200 tracking-tighter whitespace-nowrap text-left"
                   />
                 </div>
 

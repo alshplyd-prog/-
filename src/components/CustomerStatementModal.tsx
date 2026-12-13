@@ -7,6 +7,7 @@ import { ZeroBalanceCountdown } from './ZeroBalanceCountdown';
 import { openUniversalPdfPrintWindow } from '../lib/bluetoothPrinter';
 import { exportToExcelFile, ExcelSheetData } from '../lib/excelExportHelper';
 import { registerBackHandler } from '../lib/backButtonManager';
+import { DateField } from './DateField';
 
 interface CustomerStatementModalProps {
   isOpen: boolean;
@@ -45,27 +46,8 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
   }, [isOpen]);
   const [selectedListIds, setSelectedListIds] = useState<string[]>(['all']);
   const [isListDropdownOpen, setIsListDropdownOpen] = useState<boolean>(false);
-  const [startDate, setStartDate] = useState<string>(() => {
-    try {
-      return localStorage.getItem('alkarrar_stmt_start_date') || getLocalDateString();
-    } catch (e) {
-      return getLocalDateString();
-    }
-  });
-  const [endDate, setEndDate] = useState<string>(() => {
-    try {
-      return localStorage.getItem('alkarrar_stmt_end_date') || getLocalDateString();
-    } catch (e) {
-      return getLocalDateString();
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('alkarrar_stmt_start_date', startDate);
-      localStorage.setItem('alkarrar_stmt_end_date', endDate);
-    } catch (e) {}
-  }, [startDate, endDate]);
+  const [startDate, setStartDate] = useState<string>(() => getLocalDateString());
+  const [endDate, setEndDate] = useState<string>(() => getLocalDateString());
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [numDaysToShow, setNumDaysToShow] = useState<number>(5);
@@ -1036,40 +1018,28 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
             </div>
 
             {/* 2. Date From */}
-            <div className="relative flex items-center justify-between gap-1 bg-white dark:bg-slate-800 px-1.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs w-full min-w-0">
-              <div className="flex items-center gap-0.5 min-w-0 shrink-0 pointer-events-none">
-                <Calendar className="w-3 h-3 text-blue-600 shrink-0" />
-                <span className="text-[8.5px] sm:text-[10px] font-black text-slate-600 dark:text-slate-300 whitespace-nowrap">{isAr ? 'من:' : 'From:'}</span>
-              </div>
-              <span className="font-mono font-bold text-[8px] xs:text-[9px] sm:text-[10.5px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap shrink-0 text-left pointer-events-none leading-none" dir="ltr">
-                {startDate ? startDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-              </span>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-                title={isAr ? 'من تاريخ' : 'From Date'}
-              />
-            </div>
+            <DateField
+              value={startDate}
+              onChange={setStartDate}
+              prefixLabel={isAr ? 'من:' : 'From:'}
+              isAr={isAr}
+              title={isAr ? 'من تاريخ' : 'From Date'}
+              className="bg-white dark:bg-slate-800 px-1.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs"
+              labelClassName="text-[8.5px] sm:text-[10px] font-black text-slate-600 dark:text-slate-300 whitespace-nowrap"
+              textClassName="font-mono font-bold text-[8px] xs:text-[9px] sm:text-[10.5px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap text-left"
+            />
 
             {/* 3. Date To */}
-            <div className="relative flex items-center justify-between gap-1 bg-white dark:bg-slate-800 px-1.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs w-full min-w-0">
-              <div className="flex items-center gap-0.5 min-w-0 shrink-0 pointer-events-none">
-                <Calendar className="w-3 h-3 text-blue-600 shrink-0" />
-                <span className="text-[8.5px] sm:text-[10px] font-black text-slate-600 dark:text-slate-300 whitespace-nowrap">{isAr ? 'إلى:' : 'To:'}</span>
-              </div>
-              <span className="font-mono font-bold text-[8px] xs:text-[9px] sm:text-[10.5px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap shrink-0 text-left pointer-events-none leading-none" dir="ltr">
-                {endDate ? endDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-              </span>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-                title={isAr ? 'إلى تاريخ' : 'To Date'}
-              />
-            </div>
+            <DateField
+              value={endDate}
+              onChange={setEndDate}
+              prefixLabel={isAr ? 'إلى:' : 'To:'}
+              isAr={isAr}
+              title={isAr ? 'إلى تاريخ' : 'To Date'}
+              className="bg-white dark:bg-slate-800 px-1.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xs"
+              labelClassName="text-[8.5px] sm:text-[10px] font-black text-slate-600 dark:text-slate-300 whitespace-nowrap"
+              textClassName="font-mono font-bold text-[8px] xs:text-[9px] sm:text-[10.5px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap text-left"
+            />
           </div>
 
           {/* Row 2: Search Box */}

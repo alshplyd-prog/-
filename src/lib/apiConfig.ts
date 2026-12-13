@@ -288,19 +288,9 @@ export async function fetchWithFallback(
       }
     }
   } else {
-    // 1. If in browser / web mode, try relative and origin URLs first
-    if (typeof window !== 'undefined' && window.location.origin && (window.location.origin.startsWith('http://') || window.location.origin.startsWith('https://'))) {
-      if (!urlsToTry.includes(cleanEndpoint)) {
-        urlsToTry.push(cleanEndpoint);
-      }
-      const originUrl = `${window.location.origin}${cleanEndpoint}`;
-      if (!urlsToTry.includes(originUrl)) {
-        urlsToTry.push(originUrl);
-      }
-    } else {
-      if (!urlsToTry.includes(cleanEndpoint)) {
-        urlsToTry.push(cleanEndpoint);
-      }
+    // 1. If in browser / web mode, try relative URL once (avoid duplicate request to identical origin)
+    if (!urlsToTry.includes(cleanEndpoint)) {
+      urlsToTry.push(cleanEndpoint);
     }
 
     // 2. Add configured URL and candidate servers (skip raw http:// when browser is on https:// to avoid Mixed Content)

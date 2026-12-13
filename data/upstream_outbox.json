@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "id": "up_1797155121450_9q35bc",
+    "method": "POST",
+    "url": "/api/sync/verify-match",
+    "body": {
+      "contractIds": [],
+      "paymentIds": [],
+      "customerCount": 242
+    },
+    "timestamp": 1797155121450,
+    "attempts": 0
+  }
+]

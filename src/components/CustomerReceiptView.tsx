@@ -87,50 +87,21 @@ export const CustomerReceiptView: React.FC<CustomerReceiptViewProps> = ({ receip
           }
         })
         .catch(() => {
-          // Fallback to /api/payments
-          fetchWithFallback('/api/payments', undefined, 15000)
-            .then((r) => r.json())
-            .then((allP) => {
-              if (Array.isArray(allP)) {
-                const found = allP.find((p: any) => p.id === id);
-                if (found) {
-                  applyData(found);
-                  return;
-                }
-              }
-              if (queryPaid > 0 || queryCustomer) {
-                applyData({
-                  customerName: queryCustomer,
-                  paidAmount: queryPaid,
-                  totalPrice: Number(params.get('price') || 0),
-                  totalPaid: Number(params.get('paid_so_far') || 0),
-                  remainingBalance: Number(params.get('remaining') || 0),
-                  itemName: params.get('item') || '',
-                  dateStr: params.get('d') || '',
-                  timeStr: params.get('tm') || '',
-                  template: params.get('tpl') || 'template_1',
-                });
-              } else {
-                setLoading(false);
-              }
-            })
-            .catch(() => {
-              if (queryPaid > 0 || queryCustomer) {
-                applyData({
-                  customerName: queryCustomer,
-                  paidAmount: queryPaid,
-                  totalPrice: Number(params.get('price') || 0),
-                  totalPaid: Number(params.get('paid_so_far') || 0),
-                  remainingBalance: Number(params.get('remaining') || 0),
-                  itemName: params.get('item') || '',
-                  dateStr: params.get('d') || '',
-                  timeStr: params.get('tm') || '',
-                  template: params.get('tpl') || 'template_1',
-                });
-              } else {
-                setLoading(false);
-              }
+          if (queryPaid > 0 || queryCustomer) {
+            applyData({
+              customerName: queryCustomer,
+              paidAmount: queryPaid,
+              totalPrice: Number(params.get('price') || 0),
+              totalPaid: Number(params.get('paid_so_far') || 0),
+              remainingBalance: Number(params.get('remaining') || 0),
+              itemName: params.get('item') || '',
+              dateStr: params.get('d') || '',
+              timeStr: params.get('tm') || '',
+              template: params.get('tpl') || 'template_1',
             });
+          } else {
+            setLoading(false);
+          }
         });
     } else if (queryPaid > 0 || queryCustomer) {
       applyData({

@@ -72,6 +72,16 @@ export function formatRepReceiptAsPlainText(receipt: RepReceiptData): string {
       .join('\n--------------------------------\n');
   }
 
+  let summaryText = '';
+  if (receipt.isAllRepsSummary && receipt.allRepsSummaryList && receipt.allRepsSummaryList.length > 0) {
+    summaryText = receipt.allRepsSummaryList
+      .map(
+        (s, idx) =>
+          `${idx + 1}. ${s.repName} (${s.paymentsCount} تسديد) : ${Number(s.totalCollected || 0).toLocaleString('en-US')} د.ع`
+      )
+      .join('\n--------------------------------\n');
+  }
+
   return `وصل تسديدات
 ================================
 اسم المندوب: ${receipt.repName}
@@ -79,7 +89,13 @@ export function formatRepReceiptAsPlainText(receipt: RepReceiptData): string {
 إلى تاريخ: ${receipt.toDateStr}
 عدد التسديدات: ${receipt.paymentsCount || (receipt.paymentsList?.length ?? 0)}
 ================================
-${paymentsText ? `قائمة التسديدات المحددة:\n--------------------------------\n${paymentsText}\n================================\n` : ''}اجمالي التحصيلات: ${totalMoney}
+${
+  paymentsText
+    ? `قائمة التسديدات المحددة:\n--------------------------------\n${paymentsText}\n================================\n`
+    : summaryText
+    ? `ملخص تحصيلات المندوبين:\n--------------------------------\n${summaryText}\n================================\n`
+    : ''
+}اجمالي التحصيلات: ${totalMoney}
 (${amountWords})
 تاريخ الطباعة: ${receipt.dateStr} - ${receipt.timeStr}
 \n\n\n`;
@@ -111,6 +127,25 @@ export function openRepReceiptThermalPrintWindow(receipt: RepReceiptData) {
         </div>
       `;
       })
+      .join('');
+  }
+
+  let summaryRowsHtml = '';
+  if (receipt.isAllRepsSummary && receipt.allRepsSummaryList && receipt.allRepsSummaryList.length > 0) {
+    summaryRowsHtml = receipt.allRepsSummaryList
+      .map(
+        (s, idx) => `
+        <div style="padding: 8px 0; border-bottom: 1.5px dashed #cbd5e1;">
+          <div style="display: flex; justify-content: space-between; align-items: center; font-weight: 900;">
+            <span style="color: #0f172a; font-size: 17px; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${idx + 1}. ${s.repName}</span>
+            <span style="color: #047857; font-size: 20px; font-weight: 900; direction: ltr;">${Number(s.totalCollected || 0).toLocaleString('en-US')} د.ع</span>
+          </div>
+          <div style="color: #475569; font-size: 13px; font-weight: 700; margin-top: 2px;">
+            ${s.paymentsCount} تسديد
+          </div>
+        </div>
+      `
+      )
       .join('');
   }
 
@@ -150,6 +185,16 @@ export function openRepReceiptThermalPrintWindow(receipt: RepReceiptData) {
               <span>المبلغ</span>
             </div>
             ${paymentsRowsHtml}
+          </div>
+        `
+            : receipt.isAllRepsSummary && summaryRowsHtml
+            ? `
+          <div style="margin-bottom: 10px;">
+            <div style="background: #f1f5f9; padding: 5px 8px; border-radius: 6px; font-size: 15px; font-weight: 900; color: #1e293b; display: flex; justify-content: space-between; margin-bottom: 4px;">
+              <span>المندوب</span>
+              <span>التحصيل</span>
+            </div>
+            ${summaryRowsHtml}
           </div>
         `
             : ''
@@ -217,11 +262,13 @@ export function buildRepReceiptCanvas(receipt: RepReceiptData): HTMLCanvasElemen
   const width = 384; // Standard 58mm thermal width
   const payments = receipt.paymentsList || [];
   const paymentsCount = payments.length;
+  const summaryList = receipt.isAllRepsSummary ? (receipt.allRepsSummaryList || []) : [];
+  const rowCount = paymentsCount > 0 ? paymentsCount : summaryList.length;
 
   // Calculate dynamic canvas height for doubled font heights
   const baseHeaderHeight = 175;
-  const itemsSectionHeaderHeight = paymentsCount > 0 ? 40 : 0;
-  const itemsHeight = paymentsCount * 68;
+  const itemsSectionHeaderHeight = rowCount > 0 ? 40 : 0;
+  const itemsHeight = rowCount * 68;
   const summaryBoxHeight = 125;
   const footerHeight = 45;
   const paddingBottom = 20;
@@ -332,6 +379,45 @@ export function buildRepReceiptCanvas(receipt: RepReceiptData): HTMLCanvasElemen
       ctx.fillText(timeInfo, 354, currentY + 44);
 
       // Item divider
+      ctx.beginPath();
+      ctx.moveTo(18, currentY + 56);
+      ctx.lineTo(366, currentY + 56);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      currentY += 68;
+    });
+  } else if (summaryList.length > 0) {
+    drawCanvasRoundRect(ctx, 18, currentY, 348, 30, 6);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fill();
+
+    ctx.fillStyle = '#1e293b';
+    ctx.font = 'bold 16px system-ui, Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('المندوب', 354, currentY + 21);
+    ctx.textAlign = 'left';
+    ctx.fillText('التحصيل', 28, currentY + 21);
+
+    currentY += 36;
+
+    summaryList.forEach((s, idx) => {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 18px system-ui, Arial, sans-serif';
+      ctx.fillText(`${idx + 1}. ${s.repName}`, 354, currentY + 20);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#047857';
+      ctx.font = 'bold 21px system-ui, Arial, sans-serif';
+      ctx.fillText(`${Number(s.totalCollected || 0).toLocaleString('en-US')} د.ع`, 28, currentY + 20);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#475569';
+      ctx.font = 'bold 13px system-ui, Arial, sans-serif';
+      ctx.fillText(`${s.paymentsCount} تسديد`, 354, currentY + 44);
+
       ctx.beginPath();
       ctx.moveTo(18, currentY + 56);
       ctx.lineTo(366, currentY + 56);
@@ -605,8 +691,8 @@ export const RepReceiptModal: React.FC<RepReceiptModalProps> = ({
               </div>
             </div>
 
-            {/* Itemized Payments List (خط مضاعف لتسديدات الزبائن) */}
-            {receipt.paymentsList && receipt.paymentsList.length > 0 && (
+            {/* Itemized Payments List or All Reps Summary */}
+            {receipt.paymentsList && receipt.paymentsList.length > 0 ? (
               <div className="mb-3.5 space-y-2 max-h-56 overflow-y-auto pr-1">
                 <div className="flex justify-between text-xs font-black text-slate-600 pb-1 border-b border-slate-200">
                   <span>الزبون</span>
@@ -627,7 +713,25 @@ export const RepReceiptModal: React.FC<RepReceiptModalProps> = ({
                   </div>
                 ))}
               </div>
-            )}
+            ) : receipt.isAllRepsSummary && receipt.allRepsSummaryList && receipt.allRepsSummaryList.length > 0 ? (
+              <div className="mb-3.5 space-y-2 max-h-56 overflow-y-auto pr-1">
+                <div className="flex justify-between text-xs font-black text-slate-600 pb-1 border-b border-slate-200">
+                  <span>المندوب</span>
+                  <span>التحصيل</span>
+                </div>
+                {receipt.allRepsSummaryList.map((s, idx) => (
+                  <div key={idx} className="py-1.5 border-b border-dashed border-slate-200 flex flex-col">
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-900 font-black text-sm">{idx + 1}. {s.repName}</span>
+                      <span className="text-emerald-700 font-black text-base dir-ltr">{Number(s.totalCollected || 0).toLocaleString('en-US')} د.ع</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-500 mt-0.5">
+                      {s.paymentsCount} تسديد
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
 
             {/* Total Collected Amount at the end (خط اجمالي تسديدات مضاعف) */}
             <div className="bg-emerald-500/10 px-4 py-3.5 rounded-2xl border-2 border-emerald-500 text-center space-y-1">

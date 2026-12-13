@@ -5,11 +5,12 @@ import { silentIframePrint, openUniversalPdfPrintWindow, directPrintReceipt, DEF
 import { RepReceiptModal, RepReceiptData, directPrintRepReceipt } from './RepReceiptModal';
 import { ReceiptModal, ReceiptData } from './ReceiptModal';
 import { numberToArabicWords } from '../lib/tafqeet';
-import { getPaymentFormattedDateAndTime, getLocalDateString } from '../lib/dateUtils';
+import { getPaymentFormattedDateAndTime, getLocalDateString, resolveEffectiveListId } from '../lib/dateUtils';
 import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
 import { normalizeEntityName } from '../lib/nameHelpers';
 import { registerBackHandler } from '../lib/backButtonManager';
 import { exportToExcelFile } from '../lib/excelExportHelper';
+import { DateField } from './DateField';
 
 interface RepsPaymentsSummaryBoxProps {
   currentRep: SalesRepresentative | null;
@@ -18,6 +19,8 @@ interface RepsPaymentsSummaryBoxProps {
   contracts: InstallmentContract[];
   customerLists: CustomerList[];
   selectedListId?: string;
+  initialStartDate?: string;
+  initialEndDate?: string;
   lang: Language;
   onClose?: () => void;
 }
@@ -29,6 +32,8 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
   contracts,
   customerLists,
   selectedListId,
+  initialStartDate,
+  initialEndDate,
   lang,
   onClose,
 }) => {
@@ -39,28 +44,20 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
   // Internal list selection state - defaults to 'all' so supervisors/admins see all their accessible lists immediately
   const [boxListId, setBoxListId] = useState<string>('all');
 
-  // Date range state - defaults to today or persisted localStorage
-  const [startDate, setStartDate] = useState<string>(() => {
-    try {
-      return localStorage.getItem('alkarrar_repsbox_start_date') || getLocalDateString();
-    } catch (e) {
-      return getLocalDateString();
-    }
-  });
-  const [endDate, setEndDate] = useState<string>(() => {
-    try {
-      return localStorage.getItem('alkarrar_repsbox_end_date') || getLocalDateString();
-    } catch (e) {
-      return getLocalDateString();
-    }
-  });
+  // Always default to today (or passed filter dates) instead of stale previous-day localStorage dates
+  const [startDate, setStartDate] = useState<string>(() =>
+    initialStartDate !== undefined ? initialStartDate : getLocalDateString()
+  );
+  const [endDate, setEndDate] = useState<string>(() =>
+    initialEndDate !== undefined ? initialEndDate : getLocalDateString()
+  );
 
   useEffect(() => {
     try {
-      localStorage.setItem('alkarrar_repsbox_start_date', startDate);
-      localStorage.setItem('alkarrar_repsbox_end_date', endDate);
+      localStorage.removeItem('alkarrar_repsbox_start_date');
+      localStorage.removeItem('alkarrar_repsbox_end_date');
     } catch (e) {}
-  }, [startDate, endDate]);
+  }, []);
 
   // Selected rep detail modal state
   const [selectedRepDetails, setSelectedRepDetails] = useState<SalesRepresentative | null>(null);
@@ -112,6 +109,18 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
     }
   };
 
+  const normalizeLookupName = (name?: string | null): string => {
+    return normalizeEntityName(name)
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي');
+  };
+
+  const getPaymentAmount = (p: any): number => {
+    return Number(p?.amountPaid) || Number(p?.amount_paid) || Number(p?.amount) || 0;
+  };
+
   // Filter lists based on representative permissions (strictly respected for all accounts)
   const visibleLists = customerLists.filter((list) => {
     if (!currentRep || !currentRep.allowedListIds || currentRep.allowedListIds.includes('all')) {
@@ -142,7 +151,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
 
       return {
         customerName: p.customerName || (isAr ? 'زبون' : 'Customer'),
-        amount: Number(p.amountPaid ?? p.amount ?? 0),
+        amount: getPaymentAmount(p),
         dateStr: dateStr,
         timeStr: timeStr,
         note: cleanNote,
@@ -277,7 +286,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
           detailRows.push([
             rs.rep.name,
             p.customerName || '',
-            Number(p.amountPaid ?? (p as any).amount ?? 0) || 0,
+            getPaymentAmount(p),
             `${dateStr} ${timeStr}`.trim(),
             cleanNote || '',
           ]);
@@ -321,7 +330,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
         return [
           idx + 1,
           p.customerName || '',
-          Number(p.amountPaid ?? (p as any).amount ?? 0) || 0,
+          getPaymentAmount(p),
           `${dateStr} ${timeStr}`.trim(),
           cleanNote || '',
         ];
@@ -337,20 +346,78 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
     }
   };
 
-  const visibleListIds = new Set(visibleLists.map((l) => l.id));
+  const visibleListIds = new Set(visibleLists.map((l) => String(l.id).trim()));
+  const hasAllListAccess = !currentRep || !currentRep.allowedListIds || currentRep.allowedListIds.includes('all');
+
+  // Lookup maps for contracts (trimmed IDs + normalized Arabic customer names)
+  const contractByIdMap = new Map<string, InstallmentContract>();
+  const contractByNameMap = new Map<string, InstallmentContract>();
+  (contracts || []).forEach((c) => {
+    if (!c) return;
+    if (c.id) contractByIdMap.set(String(c.id).trim(), c);
+    if (c.customerName) {
+      const norm = normalizeLookupName(c.customerName);
+      if (norm && !contractByNameMap.has(norm)) {
+        contractByNameMap.set(norm, c);
+      }
+    }
+  });
+
+  const resolveContractForPayment = (p: PaymentRecord): InstallmentContract | null => {
+    const pCid = p.contractId ? String(p.contractId).trim() : '';
+    if (pCid) {
+      return contractByIdMap.get(pCid) || null;
+    }
+    if (p.customerName) {
+      return contractByNameMap.get(normalizeLookupName(p.customerName)) || null;
+    }
+    return null;
+  };
 
   // Filter contracts based on visible lists and boxListId
-  const visibleContracts = contracts.filter((c) => {
-    if (c.listId && !visibleListIds.has(c.listId)) return false;
-    if (boxListId && boxListId !== 'all' && c.listId !== boxListId) return false;
+  const visibleContracts = (contracts || []).filter((c) => {
+    if (!c) return false;
+    const effListId = resolveEffectiveListId(c, undefined, customerLists);
+    if (!hasAllListAccess && effListId && !visibleListIds.has(effListId)) return false;
+    if (boxListId && boxListId !== 'all' && effListId !== boxListId) return false;
     return true;
   });
 
-  const visibleContractIds = new Set(visibleContracts.map((c) => c.id));
+  // Deduplicate & filter payments accurately (matches customer payments log 1:1)
+  const seenPaymentIds = new Set<string>();
+  const visiblePayments = (Array.isArray(payments) ? payments : []).filter((p) => {
+    if (!p) return false;
+    if (p.id) {
+      if (
+        p.id.startsWith('contract_') ||
+        p.id.startsWith('emp_') ||
+        p.id.startsWith('item_') ||
+        p.id.startsWith('fund_')
+      ) {
+        return false;
+      }
+      if (seenPaymentIds.has(p.id)) return false;
+      seenPaymentIds.add(p.id);
+    }
 
-  // Filter payments by visible contracts AND date range
-  const visiblePayments = payments.filter((p) => {
-    if (p.contractId && !visibleContractIds.has(p.contractId)) return false;
+    const amt = getPaymentAmount(p);
+    if (amt <= 0) return false;
+
+    const matchedContract = resolveContractForPayment(p);
+    const effListId =
+      resolveEffectiveListId(p, contracts, customerLists) ||
+      (matchedContract ? resolveEffectiveListId(matchedContract, undefined, customerLists) : null);
+
+    if (!hasAllListAccess) {
+      if (effListId && !visibleListIds.has(effListId)) return false;
+      if (!effListId && matchedContract?.listId && !visibleListIds.has(String(matchedContract.listId).trim())) {
+        return false;
+      }
+    }
+
+    if (boxListId && boxListId !== 'all') {
+      if (effListId !== boxListId) return false;
+    }
 
     // Date range filter
     if (startDate || endDate) {
@@ -377,8 +444,8 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
       }
       return reps.filter((r) => {
         if (r.id === currentRep.id) return true;
-        if (r.name && currentRep.name && r.name.trim().toLowerCase() === currentRep.name.trim().toLowerCase()) return true;
-        const hasOverlap = (r.allowedListIds || []).some((lId) => lId === 'all' || visibleListIds.has(lId));
+        if (r.name && currentRep.name && normalizeLookupName(r.name) === normalizeLookupName(currentRep.name)) return true;
+        const hasOverlap = (r.allowedListIds || []).some((lId) => lId === 'all' || visibleListIds.has(String(lId).trim()));
         return hasOverlap;
       });
     }
@@ -386,45 +453,81 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
     const matched = reps.filter(
       (r) =>
         (r.id && currentRep.id && r.id === currentRep.id) ||
-        (r.name && currentRep.name && r.name.trim().toLowerCase() === currentRep.name.trim().toLowerCase())
+        (r.name && currentRep.name && normalizeLookupName(r.name) === normalizeLookupName(currentRep.name))
     );
     return matched.length > 0 ? matched : [currentRep];
   }, [reps, currentRep, visibleListIds]);
 
+  // Build exclusive payment assignment map so no payment is ever dropped or double-counted
+  const repByNormName = new Map<string, SalesRepresentative>();
+  displayReps.filter(Boolean).forEach((r) => {
+    const key = normalizeLookupName(r.name);
+    if (key && !repByNormName.has(key)) {
+      repByNormName.set(key, r);
+    }
+  });
+
+  const paymentsByRepKey = new Map<string, PaymentRecord[]>();
+  const unmatchedBuckets = new Map<string, { label: string; payments: PaymentRecord[] }>();
+  const currentNormName = normalizeLookupName(currentRep?.name);
+
+  visiblePayments.forEach((p) => {
+    const matchedContract = resolveContractForPayment(p);
+    const rawRepName = (p.repName && p.repName.trim())
+      ? p.repName.trim()
+      : (matchedContract?.repName ? matchedContract.repName.trim() : '');
+    const normOwner = normalizeLookupName(rawRepName);
+
+    if (!isSupervisorOrAdmin && currentRep) {
+      if (normOwner && currentNormName && normOwner === currentNormName) {
+        const list = paymentsByRepKey.get(currentRep.id) || [];
+        list.push(p);
+        paymentsByRepKey.set(currentRep.id, list);
+      }
+      return;
+    }
+
+    const matchedRep = normOwner ? repByNormName.get(normOwner) : undefined;
+    if (matchedRep) {
+      const list = paymentsByRepKey.get(matchedRep.id) || [];
+      list.push(p);
+      paymentsByRepKey.set(matchedRep.id, list);
+    } else {
+      // Preserve payments recorded by deleted/renamed reps or without rep name so total always matches 100%
+      const bucketKey = normOwner ? `unmatched_${normOwner}` : 'unmatched__none';
+      const existing = unmatchedBuckets.get(bucketKey);
+      if (existing) {
+        existing.payments.push(p);
+      } else {
+        unmatchedBuckets.set(bucketKey, {
+          label: rawRepName || (isAr ? 'تحصيلات أخرى (بدون مندوب)' : 'Other / Unassigned'),
+          payments: [p],
+        });
+      }
+    }
+  });
+
   // Compute total payments and remaining debts for each rep
-  const repStats = displayReps.filter(Boolean).map((rep) => {
-    const repCleanName = rep?.name ? rep.name.trim().toLowerCase() : '';
-    const currentCleanName = currentRep?.name ? currentRep.name.trim().toLowerCase() : '';
-
-    const repPayments = (visiblePayments || []).filter((p) => {
-      if (!p) return false;
-      // If regular rep, strictly require payment to belong to this rep by repName match
-      if (!isSupervisorOrAdmin && currentRep) {
-        return Boolean(p.repName && currentCleanName && p.repName.trim().toLowerCase() === currentCleanName);
-      }
-
-      if (p.repName && repCleanName && p.repName.trim().toLowerCase() === repCleanName) return true;
-      if (!p.repName) {
-        return (visibleContracts || []).some(
-          (c) => c && c.id === p.contractId && c.repName && repCleanName && c.repName.trim().toLowerCase() === repCleanName
-        );
-      }
-      return false;
-    });
+  const baseRepStats = displayReps.filter(Boolean).map((rep) => {
+    const repNormName = normalizeLookupName(rep?.name);
+    const repPayments = paymentsByRepKey.get(rep.id) || [];
 
     const repContracts = (visibleContracts || []).filter((c) => {
       if (!c) return false;
       if (!isSupervisorOrAdmin && currentRep) {
-        return Boolean(c.repName && currentCleanName && c.repName.trim().toLowerCase() === currentCleanName);
+        return Boolean(c.repName && currentNormName && normalizeLookupName(c.repName) === currentNormName);
       }
-      if (c.repName && repCleanName && c.repName.trim().toLowerCase() === repCleanName) return true;
-      if (rep.allowedListIds && !rep.allowedListIds.includes('all') && rep.allowedListIds.includes(c.listId)) return true;
+      if (c.repName && repNormName && normalizeLookupName(c.repName) === repNormName) return true;
+      const effListId = resolveEffectiveListId(c, undefined, customerLists);
+      if (rep.allowedListIds && !rep.allowedListIds.includes('all') && effListId && rep.allowedListIds.includes(effListId)) {
+        return true;
+      }
       return false;
     });
 
     const activeDebts = repContracts.filter((c) => (Number(c.remainingBalance) || 0) > 0);
     const totalDebt = activeDebts.reduce((sum, c) => sum + (Number(c.remainingBalance) || 0), 0);
-    const totalCollected = repPayments.reduce((sum, p) => sum + (Number(p.amountPaid ?? (p as any).amount ?? 0) || 0), 0);
+    const totalCollected = repPayments.reduce((sum, p) => sum + getPaymentAmount(p), 0);
     const paymentsCount = repPayments.length;
 
     return {
@@ -436,6 +539,34 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
       paymentsCount,
     };
   });
+
+  const unmatchedRepStats = isSupervisorOrAdmin
+    ? Array.from(unmatchedBuckets.entries()).map(([bucketKey, bucket]) => {
+        const syntheticRep: SalesRepresentative = {
+          id: bucketKey,
+          name: bucket.label,
+          phone: '',
+          code: '',
+          role: 'rep',
+          canEdit: false,
+          canDelete: false,
+          canMoveCustomer: false,
+          canSell: false,
+          allowedListIds: ['all'],
+        };
+        const totalCollected = bucket.payments.reduce((sum, p) => sum + getPaymentAmount(p), 0);
+        return {
+          rep: syntheticRep,
+          repPayments: bucket.payments,
+          activeDebts: [] as InstallmentContract[],
+          totalDebt: 0,
+          totalCollected,
+          paymentsCount: bucket.payments.length,
+        };
+      })
+    : [];
+
+  const repStats = [...baseRepStats, ...unmatchedRepStats];
 
   // Only display boxes that have collections in the selected period (or if it's the rep's own box)
   const activeRepStats = repStats.filter((rs) => {
@@ -454,6 +585,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
 
   // Calculate grand total of all visible payments and debts
   const grandTotal = activeRepStats.reduce((sum, rs) => sum + rs.totalCollected, 0);
+  const totalPaymentsCount = activeRepStats.reduce((sum, rs) => sum + rs.paymentsCount, 0);
   const grandTotalDebt = activeRepStats.reduce((sum, rs) => sum + rs.totalDebt, 0);
 
   // Get stats for currently selected rep in modal
@@ -462,7 +594,11 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
     : null;
 
   const content = (
-    <div className="bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl p-2 sm:p-3.5 md:p-4 shadow-2xl dir-rtl space-y-2 sm:space-y-3 h-[95vh] max-h-[95vh] flex flex-col overflow-hidden w-full max-w-full lg:max-w-7xl xl:max-w-[1600px] 2xl:max-w-[1800px] mx-auto">
+    <div
+      className={`bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl p-2 sm:p-3.5 md:p-4 shadow-2xl dir-rtl space-y-2 sm:space-y-3 flex flex-col overflow-hidden w-full max-w-full lg:max-w-7xl xl:max-w-[1600px] 2xl:max-w-[1800px] mx-auto ${
+        onClose ? 'h-[95vh] max-h-[95vh]' : 'h-full max-h-full'
+      }`}
+    >
       {/* Date Range Selection Bar - Responsive across mobile and desktop */}
       <div className="bg-slate-50 dark:bg-slate-900/70 p-2 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-2 shrink-0">
         {/* Single Row on Mobile: List Selector + From Date + To Date (+ Close Button) */}
@@ -496,38 +632,34 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
           </div>
 
           {/* From Date */}
-          <div className="relative flex-1 min-w-0 flex items-center justify-between gap-0.5 sm:gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg sm:rounded-xl px-1.5 sm:px-2.5 py-1 sm:py-1.5 shadow-2xs">
-            <span className="text-[10px] xs:text-[11px] sm:text-xs font-black text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0 flex items-center gap-0.5 pointer-events-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              {isAr ? 'من:' : 'From:'}
-            </span>
-            <span className="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-800 dark:text-slate-100 tracking-tight whitespace-nowrap shrink-0 text-left pointer-events-none" dir="ltr">
-              {startDate ? startDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-            </span>
-            <input
-              type="date"
+          <div className="flex-1 min-w-0">
+            <DateField
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
+              onChange={setStartDate}
+              prefixLabel={isAr ? 'من:' : 'From:'}
+              prefixDotClass="bg-emerald-500"
+              showIcon={false}
+              isAr={isAr}
               title={isAr ? 'من تاريخ' : 'From Date'}
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg sm:rounded-xl px-1.5 sm:px-2.5 py-1 sm:py-1.5 shadow-2xs"
+              labelClassName="text-[10px] xs:text-[11px] sm:text-xs font-black text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
+              textClassName="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap text-left"
             />
           </div>
 
           {/* To Date */}
-          <div className="relative flex-1 min-w-0 flex items-center justify-between gap-0.5 sm:gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg sm:rounded-xl px-1.5 sm:px-2.5 py-1 sm:py-1.5 shadow-2xs">
-            <span className="text-[10px] xs:text-[11px] sm:text-xs font-black text-teal-700 dark:text-teal-400 whitespace-nowrap shrink-0 flex items-center gap-0.5 pointer-events-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-500"></span>
-              {isAr ? 'إلى:' : 'To:'}
-            </span>
-            <span className="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-800 dark:text-slate-100 tracking-tight whitespace-nowrap shrink-0 text-left pointer-events-none" dir="ltr">
-              {endDate ? endDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-            </span>
-            <input
-              type="date"
+          <div className="flex-1 min-w-0">
+            <DateField
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
+              onChange={setEndDate}
+              prefixLabel={isAr ? 'إلى:' : 'To:'}
+              prefixDotClass="bg-teal-500"
+              showIcon={false}
+              isAr={isAr}
               title={isAr ? 'إلى تاريخ' : 'To Date'}
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg sm:rounded-xl px-1.5 sm:px-2.5 py-1 sm:py-1.5 shadow-2xs"
+              labelClassName="text-[10px] xs:text-[11px] sm:text-xs font-black text-teal-700 dark:text-teal-400 whitespace-nowrap"
+              textClassName="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap text-left"
             />
           </div>
 
@@ -618,7 +750,33 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
         </div>
       </div>
 
-      {/* Grid of Rep Stat Cards (كل 2 بعرض الشاشة واسعة ومريحة) */}
+      {/* Grand Total Summary Banner */}
+      <div className="px-3.5 py-2.5 rounded-xl bg-gradient-to-l from-emerald-50 to-teal-50 dark:from-emerald-950/50 dark:to-teal-950/40 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+            <Wallet className="w-4 h-4" />
+          </div>
+          <div>
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300 block leading-tight">
+              {isAr ? 'مجموع تسديدات المندوبين' : 'Total Reps Collections'}
+            </span>
+            <span className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-300 dir-ltr inline-block">
+              {grandTotal.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-emerald-200 dark:border-emerald-800">
+            {activeRepStats.length} {isAr ? 'مندوب' : 'reps'}
+          </span>
+          <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-emerald-600 text-white shadow-2xs">
+            {totalPaymentsCount} {isAr ? 'تسديد' : 'payments'}
+          </span>
+        </div>
+      </div>
+
+      {/* Grid of Rep Stat Cards */}
       <div className="overflow-y-auto flex-1 p-0.5">
         {activeRepStats.length === 0 ? (
           <div className="text-center py-12 px-4 bg-slate-50 dark:bg-slate-900/40 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700/80 space-y-2 my-2">
@@ -635,8 +793,8 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4 md:gap-5">
-            {activeRepStats.map(({ rep, totalCollected, totalDebt, paymentsCount, activeDebts, repPayments }) => {
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4 md:gap-5">
+            {activeRepStats.map(({ rep, totalCollected, paymentsCount, repPayments }) => {
               const repListsNames = (rep.allowedListIds || []).includes('all')
                 ? (isAr ? 'جميع القوائم' : 'All Lists')
                 : customerLists
@@ -650,64 +808,66 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                   onClick={() => {
                     setSelectedRepDetails(rep);
                   }}
-                  className="bg-slate-50 dark:bg-slate-900/80 p-4 sm:p-5 rounded-2xl sm:rounded-3xl border-2 border-slate-200 dark:border-slate-700/80 flex flex-col justify-between space-y-3.5 hover:border-emerald-500 dark:hover:border-emerald-500 hover:shadow-lg transition-all cursor-pointer group"
+                  className="bg-slate-50 dark:bg-slate-900/80 p-4 sm:p-5 rounded-2xl sm:rounded-3xl border-2 border-slate-200 dark:border-slate-700/80 flex flex-col justify-between space-y-3 hover:border-emerald-500 dark:hover:border-emerald-500 hover:shadow-lg transition-all cursor-pointer group"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-teal-100 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center font-black text-sm sm:text-base shrink-0 shadow-2xs">
-                        {rep.name ? rep.name.charAt(0) : 'م'}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <span className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 break-words leading-tight block group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
-                          {rep.name}
-                        </span>
-                        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 break-words block mt-0.5">
+                  {/* Full-width Rep Identity Row - Never squeezed by buttons */}
+                  <div className="flex items-start gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-teal-100 dark:bg-teal-950/80 text-teal-700 dark:text-teal-300 flex items-center justify-center font-black text-base shrink-0 shadow-2xs">
+                      {rep.name ? rep.name.charAt(0) : 'م'}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 leading-snug break-words group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
+                        {rep.name}
+                      </h4>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
                           {rep.role === 'admin'
                             ? (isAr ? 'مدير التطبيق' : 'Admin')
                             : rep.role === 'supervisor'
                             ? (isAr ? 'مسؤول' : 'Supervisor')
                             : (isAr ? 'مندوب' : 'Rep')}
                         </span>
+                        <span className="text-slate-300 dark:text-slate-600">•</span>
+                        <span className="text-xs font-extrabold px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                          {paymentsCount} {isAr ? 'تسديد' : 'payments'}
+                        </span>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handlePrintRepReceipt(rep, totalCollected, paymentsCount, repPayments);
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 hover:text-white dark:bg-blue-950/80 dark:hover:bg-blue-600 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-800 transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 text-xs font-black active:scale-95"
-                        title={isAr ? 'طباعة وصل كشف تحصيلات المندوب' : 'Print Collections Receipt'}
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span className="text-[11px] font-black">{isAr ? 'طباعة وصل' : 'Print'}</span>
-                      </button>
-
-                      <span className="text-xs sm:text-sm font-extrabold px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shrink-0">
-                        {paymentsCount} {isAr ? 'تسديد' : 'payments'}
-                      </span>
                     </div>
                   </div>
 
                   {/* Total Collected Amount */}
-                  <div className="bg-emerald-500/10 dark:bg-emerald-950/40 px-4 py-2.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 flex items-center justify-between">
+                  <div className="bg-emerald-500/10 dark:bg-emerald-950/40 px-3.5 py-2.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 flex items-center justify-between gap-2">
                     <span className="text-xs sm:text-sm font-black text-slate-700 dark:text-slate-300">
                       {isAr ? 'إجمالي التحصيلات:' : 'Total Collected:'}
                     </span>
-                    <span className="text-sm sm:text-base font-black text-emerald-800 dark:text-emerald-300 dir-ltr">
+                    <span className="text-sm sm:text-base font-black text-emerald-800 dark:text-emerald-300 dir-ltr shrink-0">
                       {totalCollected.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                     </span>
                   </div>
 
-                  {/* Footer action link */}
-                  <div className="text-xs text-emerald-700 dark:text-emerald-400 font-extrabold flex items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-800">
-                    <span className="break-words max-w-[220px] leading-tight truncate">{repListsNames}</span>
-                    <span className="flex items-center gap-1 shrink-0 group-hover:translate-x-[-3px] transition-transform font-black">
+                  {/* Print & View Details Action Bar */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handlePrintRepReceipt(rep, totalCollected, paymentsCount, repPayments);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 hover:text-white dark:bg-blue-950/80 dark:hover:bg-blue-600 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-800 transition-all cursor-pointer shadow-2xs flex items-center gap-1.5 text-xs font-black active:scale-95 shrink-0"
+                      title={isAr ? 'طباعة وصل كشف تحصيلات المندوب' : 'Print Collections Receipt'}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'طباعة وصل' : 'Print'}</span>
+                    </button>
+
+                    <span className="text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-1 shrink-0 group-hover:translate-x-[-3px] transition-transform font-black">
                       {isAr ? 'عرض سجل التسديدات' : 'View Payments Log'}
                       <ChevronLeft className="w-4 h-4" />
                     </span>
+                  </div>
+
+                  <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                    {repListsNames}
                   </div>
                 </div>
               );
@@ -722,12 +882,12 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
     <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-1 sm:p-3 dir-rtl">
       <div className="bg-white dark:bg-slate-800 rounded-2xl sm:rounded-3xl w-full max-w-[99vw] lg:max-w-4xl h-[96vh] max-h-[96vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Modal Header - Compact & Slim */}
-        <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="p-1.5 rounded-lg bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 shrink-0">
               <Receipt className="w-4 h-4" />
             </div>
-            <h3 className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100 truncate">
+            <h3 className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100 break-words">
               {isAr ? `صندوق المندوب: ${selectedRepDetails.name}` : `Rep Box: ${selectedRepDetails.name}`}
             </h3>
           </div>
@@ -767,40 +927,32 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
         <div className="p-2 sm:p-2.5 bg-slate-100/90 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700 space-y-1.5 shrink-0">
           <div className="grid grid-cols-2 gap-2 items-center">
             {/* من تاريخ */}
-            <div className="relative flex items-center justify-between gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-1.5 sm:px-2 py-1 shadow-2xs min-w-0">
-              <span className="text-[10px] sm:text-xs font-black text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0 flex items-center gap-1 pointer-events-none">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                {isAr ? 'من تاريخ:' : 'From:'}
-              </span>
-              <span className="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-[11px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap shrink-0 text-left pointer-events-none" dir="ltr">
-                {startDate ? startDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-              </span>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-                title={isAr ? 'من تاريخ' : 'From Date'}
-              />
-            </div>
+            <DateField
+              value={startDate}
+              onChange={setStartDate}
+              prefixLabel={isAr ? 'من تاريخ:' : 'From:'}
+              prefixDotClass="bg-emerald-500"
+              showIcon={false}
+              isAr={isAr}
+              title={isAr ? 'من تاريخ' : 'From Date'}
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-1.5 sm:px-2 py-1 shadow-2xs"
+              labelClassName="text-[10px] sm:text-xs font-black text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
+              textClassName="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-[11px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap text-left"
+            />
 
             {/* إلى تاريخ */}
-            <div className="relative flex items-center justify-between gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-1.5 sm:px-2 py-1 shadow-2xs min-w-0">
-              <span className="text-[10px] sm:text-xs font-black text-teal-700 dark:text-teal-400 whitespace-nowrap shrink-0 flex items-center gap-1 pointer-events-none">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-500"></span>
-                {isAr ? 'إلى تاريخ:' : 'To:'}
-              </span>
-              <span className="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-[11px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap shrink-0 text-left pointer-events-none" dir="ltr">
-                {endDate ? endDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-              </span>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-                title={isAr ? 'إلى تاريخ' : 'To Date'}
-              />
-            </div>
+            <DateField
+              value={endDate}
+              onChange={setEndDate}
+              prefixLabel={isAr ? 'إلى تاريخ:' : 'To:'}
+              prefixDotClass="bg-teal-500"
+              showIcon={false}
+              isAr={isAr}
+              title={isAr ? 'إلى تاريخ' : 'To Date'}
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-1.5 sm:px-2 py-1 shadow-2xs"
+              labelClassName="text-[10px] sm:text-xs font-black text-teal-700 dark:text-teal-400 whitespace-nowrap"
+              textClassName="font-mono font-bold text-[8.5px] xs:text-[9.5px] sm:text-[11px] text-slate-800 dark:text-slate-100 tracking-tighter whitespace-nowrap text-left"
+            />
           </div>
 
           {/* أزرار الفترات السريعة */}
@@ -896,7 +1048,7 @@ export const RepsPaymentsSummaryBox: React.FC<RepsPaymentsSummaryBoxProps> = ({
                   <div className="flex items-center justify-between text-xs sm:text-sm font-black">
                     <span className="text-slate-900 dark:text-slate-100 truncate">{p.customerName}</span>
                     <span className="text-emerald-700 dark:text-emerald-300 dir-ltr font-black shrink-0">
-                      {p.amountPaid.toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
+                      {getPaymentAmount(p).toLocaleString('en-US')} {isAr ? 'د.ع' : 'IQD'}
                     </span>
                   </div>
                   {cleanNote && (

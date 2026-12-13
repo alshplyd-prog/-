@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { ShoppingBag, Calendar, Search, ChevronDown, Check, X, Layers } from 'lucide-react';
 import { InstallmentContract, CustomerList, InventoryItem, SalesRepresentative, Language } from '../types';
 import { getLocalDateString } from '../lib/dateUtils';
+import { DateField } from './DateField';
 
 interface SalesBoxProps {
   contracts: InstallmentContract[];
@@ -298,44 +299,32 @@ export const SalesBox: React.FC<SalesBoxProps> = ({
           </div>
 
           {/* From Date Picker */}
-          <div className="relative flex items-center justify-between gap-0.5 sm:gap-1 bg-white dark:bg-slate-700 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-600 shadow-2xs w-full min-w-0">
-            <div className="flex items-center gap-0.5 shrink-0 pointer-events-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-              <span className="text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                {isAr ? 'من:' : 'From:'}
-              </span>
-            </div>
-            <span className="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap shrink-0 text-left pointer-events-none leading-none" dir="ltr">
-              {startDate ? startDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-            </span>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-              title={isAr ? 'من تاريخ' : 'From Date'}
-            />
-          </div>
+          <DateField
+            value={startDate}
+            onChange={setStartDate}
+            prefixLabel={isAr ? 'من:' : 'From:'}
+            prefixDotClass="bg-emerald-500"
+            showIcon={false}
+            isAr={isAr}
+            title={isAr ? 'من تاريخ' : 'From Date'}
+            className="bg-white dark:bg-slate-700 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-600 shadow-2xs"
+            labelClassName="text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-700 dark:text-slate-200 whitespace-nowrap"
+            textClassName="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap text-left"
+          />
 
           {/* To Date Picker */}
-          <div className="relative flex items-center justify-between gap-0.5 sm:gap-1 bg-white dark:bg-slate-700 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-600 shadow-2xs w-full min-w-0">
-            <div className="flex items-center gap-0.5 shrink-0 pointer-events-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0"></span>
-              <span className="text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                {isAr ? 'إلى:' : 'To:'}
-              </span>
-            </div>
-            <span className="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap shrink-0 text-left pointer-events-none leading-none" dir="ltr">
-              {endDate ? endDate.replace(/-/g, '/') : (isAr ? '----/--/--' : '----/--/--')}
-            </span>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="absolute inset-0 opacity-0 w-full h-full cursor-pointer z-10"
-              title={isAr ? 'إلى تاريخ' : 'To Date'}
-            />
-          </div>
+          <DateField
+            value={endDate}
+            onChange={setEndDate}
+            prefixLabel={isAr ? 'إلى:' : 'To:'}
+            prefixDotClass="bg-teal-500"
+            showIcon={false}
+            isAr={isAr}
+            title={isAr ? 'إلى تاريخ' : 'To Date'}
+            className="bg-white dark:bg-slate-700 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-600 shadow-2xs"
+            labelClassName="text-[10px] xs:text-[11px] sm:text-xs font-black text-slate-700 dark:text-slate-200 whitespace-nowrap"
+            textClassName="font-mono font-bold text-[10px] xs:text-[11px] sm:text-xs text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap text-left"
+          />
         </div>
 
         {/* Row 2: Search Input Box, Reset, Count, and Close Button */}

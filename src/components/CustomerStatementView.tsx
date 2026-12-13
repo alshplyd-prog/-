@@ -57,27 +57,23 @@ export const CustomerStatementView: React.FC<CustomerStatementViewProps> = ({ co
         })
         .then((data) => {
           if (data && (data.contract || Array.isArray(data.payments))) {
-            setContract(data.contract || null);
-            setPayments(Array.isArray(data.payments) ? data.payments : []);
+            const matchedContract = data.contract || null;
+            const targetCid = String(matchedContract?.id || id).trim();
+            const matchedPayments = Array.isArray(data.payments)
+              ? data.payments.filter((p: any) => {
+                  const pCid = String(p?.contractId ?? p?.contract_id ?? '').trim();
+                  return !pCid || pCid === targetCid || pCid === String(id).trim();
+                })
+              : [];
+            setContract(matchedContract);
+            setPayments(matchedPayments);
           }
           setLoading(false);
         })
         .catch(() => {
-          // Fallback to /api/contracts and /api/payments
-          Promise.all([
-            universalApiFetch('/api/contracts').then((r) => r.json()).catch(() => []),
-            universalApiFetch('/api/payments').then((r) => r.json()).catch(() => [])
-          ]).then(([allC, allP]) => {
-            if (Array.isArray(allC)) {
-              const foundC = allC.find((c: any) => c.id === id || c.customerName === id);
-              if (foundC) setContract(foundC);
-            }
-            if (Array.isArray(allP)) {
-              const custPayments = allP.filter((p: any) => p.contractId === id || p.contract_id === id);
-              setPayments(custPayments);
-            }
-            setLoading(false);
-          });
+          setContract(null);
+          setPayments([]);
+          setLoading(false);
         });
     } else {
       setLoading(false);

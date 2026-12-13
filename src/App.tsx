@@ -1602,50 +1602,7 @@ export default function App() {
         );
       }
 
-      // Resolved conflict -> Alert Rep & Managers/Authorized users with settlement transparency details
-      if (c.status === 'resolved') {
-        const acceptedAmount =
-          typeof c.acceptedAmount === 'number'
-            ? c.acceptedAmount
-            : Math.min(c.attemptedAmount, c.actualRemainingBalance);
-        const excessAmount =
-          typeof c.excessAmount === 'number'
-            ? c.excessAmount
-            : Math.max(0, c.attemptedAmount - acceptedAmount);
-
-        playNotificationSound();
-
-        // If the current logged-in rep is the one who submitted the conflict
-        if (currentRep && c.repName === currentRep.name) {
-          showToast(
-            isAr
-              ? `تنبيه تسوية: تم قبول (${acceptedAmount.toLocaleString('en-US')} د.ع) لتصفير حساب "${c.customerName}" والمبلغ الواجب إرجاعه للزبون (${excessAmount.toLocaleString('en-US')} د.ع) بحوزتك`
-              : `Settled: Accepted (${acceptedAmount.toLocaleString('en-US')} IQD) for "${c.customerName}". Refund to customer in your custody: (${excessAmount.toLocaleString('en-US')} IQD)`
-          );
-          showBrowserNotification(
-            isAr ? 'تنبيه تسوية وتصفية دفعة معلقة' : 'Payment Conflict Settled',
-            isAr
-              ? `تمت تصفية حساب الزبون "${c.customerName}". القيمة المقبولة: (${acceptedAmount.toLocaleString('en-US')} د.ع). المبلغ الواجب إرجاعه للزبون والمقيد بحوزتك تحت بند مبلغ راجع للزبون: (${excessAmount.toLocaleString('en-US')} د.ع).`
-              : `Account settled for "${c.customerName}". Accepted: (${acceptedAmount.toLocaleString('en-US')} IQD). Refund to return to customer in your custody: (${excessAmount.toLocaleString('en-US')} IQD).`,
-            notifScopeOpts
-          );
-        } else {
-          // General transparency notification for managers / others with access
-          showToast(
-            isAr
-              ? `تمت تصفية حساب "${c.customerName}" بنجاح (المقبول: ${acceptedAmount.toLocaleString('en-US')} د.ع | الراجع بحوزة ${c.repName}: ${excessAmount.toLocaleString('en-US')} د.ع)`
-              : `Account settled successfully for "${c.customerName}" (Accepted: ${acceptedAmount.toLocaleString('en-US')} | Refund with ${c.repName}: ${excessAmount.toLocaleString('en-US')})`
-          );
-          showBrowserNotification(
-            isAr ? 'إشعار شفافية: تصفية حساب زبون' : 'Transparency Notice: Account Settled',
-            isAr
-              ? `تمت تصفية حساب الزبون "${c.customerName}" بواسطة (${c.resolvedBy || 'المدير'}). المبلغ المقبول لتصفير الحساب: (${acceptedAmount.toLocaleString('en-US')} د.ع)، والمبلغ الزائد المقيد كمبلغ راجع للزبون بحوزة المندوب (${c.repName}): (${excessAmount.toLocaleString('en-US')} د.ع).`
-              : `Account settled for "${c.customerName}" by (${c.resolvedBy || 'Manager'}). Accepted amount: (${acceptedAmount.toLocaleString('en-US')}), excess refund in custody of (${c.repName}): (${excessAmount.toLocaleString('en-US')}).`,
-            notifScopeOpts
-          );
-        }
-      }
-
+      // Resolved conflict -> Do not replay repeated settlement notifications
       knownConflictStatusRef.current.add(statusKey);
     });
   }, [paymentConflicts, isAr, currentRep, contracts, customerLists]);
@@ -4174,13 +4131,13 @@ export default function App() {
         resolutionNote: `تمت التسوية: قبول ${acceptedAmount.toLocaleString('en-US')} د.ع وقيد ${excessAmount.toLocaleString('en-US')} د.ع راجع للزبون`,
       };
 
+      knownConflictStatusRef.current.add(`${resolvedConflict.id}_${resolvedConflict.status}`);
       setPaymentConflicts((prev) =>
         prev.map((c) => (c.id === conflict.id ? resolvedConflict : c))
       );
 
       await resolvePaymentConflictInFirestore(conflict.id, resolvedConflict);
 
-      playNotificationSound();
       showToast(
         isAr
           ? `تمت تسوية حساب الزبون "${contract.customerName}" بنجاح! تم اعتماد (${acceptedAmount.toLocaleString('en-US')} د.ع) وتصفير الحساب، وقيد (${excessAmount.toLocaleString('en-US')} د.ع) راجع للزبون بحوزة ${conflict.repName}`
@@ -4335,6 +4292,7 @@ export default function App() {
         acceptedAmount: netFinanced,
       };
 
+      knownConflictStatusRef.current.add(`${resolvedConflictRecord.id}_${resolvedConflictRecord.status}`);
       setPaymentConflicts((prev) => [resolvedConflictRecord, ...prev.filter((c) => c.contractId !== targetContract.id)]);
       try {
         await resolvePaymentConflictInFirestore(resolvedConflictRecord);
@@ -4342,24 +4300,10 @@ export default function App() {
         console.warn('Error saving resolved conflict:', e);
       }
 
-      playNotificationSound();
       showToast(
         isAr
           ? `تمت تسوية حساب الزبون "${targetContract.customerName}" وتصفير الحساب. الواصل أصبح (${netFinanced.toLocaleString('en-US')} د.ع) والمبلغ الفائض في حوزة المندوب: ${repsSummary}`
           : `Customer "${targetContract.customerName}" settled. Total paid matches sale price (${netFinanced.toLocaleString('en-US')} IQD). Excess in rep custody: ${repsSummary}`
-      );
-      showBrowserNotification(
-        isAr ? 'إشعار تسوية: تم تصفير الحساب وتحديد حوزة المندوب' : 'Settlement Notice',
-        isAr
-          ? `تمت تسوية وتصفير حساب "${targetContract.customerName}". الواصل يطابق سعر البيع (${netFinanced.toLocaleString('en-US')} د.ع). المبلغ الفائض في حوزة المندوب: ${repsSummary}.`
-          : `Customer "${targetContract.customerName}" settled. Total paid matches price. Excess in rep custody: ${repsSummary}.`,
-        {
-          tag: `conflict_${resolvedConflictRecord.id}_${resolvedConflictRecord.status}`,
-          requiredListId: targetContract.listId,
-          requiredListName: targetContract.listName,
-          enforceListAccess: true,
-          customerLists,
-        }
       );
     } catch (err: any) {
       console.error('Failed to settle excess payment:', err);

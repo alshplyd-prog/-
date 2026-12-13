@@ -28,6 +28,7 @@ import {
 import { InstallmentContract, PaymentRecord, Language, SalesRepresentative, CustomerList } from '../types';
 import { numberToArabicWords } from '../lib/tafqeet';
 import { DEFAULT_DUPLICATE_RECEIPT_WARNING } from '../lib/bluetoothPrinter';
+import { DateField } from './DateField';
 import { formatPaymentDateTime, formatPaymentTime, getLocalDateString } from '../lib/dateUtils';
 import { normalizeEntityName } from '../lib/nameHelpers';
 import { getPaymentReceiptBalances } from '../lib/paymentCalculator';
@@ -1023,11 +1024,14 @@ _الكرار للموبايل والتقسيط_`.trim();
                     <label className="block text-xs font-black text-slate-700 dark:text-slate-200 mb-1">
                       {isAr ? 'تاريخ الدفعة' : 'Payment Date'}
                     </label>
-                    <input
-                      type="date"
+                    <DateField
                       value={editDate}
-                      onChange={(e) => setEditDate(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs font-semibold focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      onChange={setEditDate}
+                      allowClear={false}
+                      isAr={isAr}
+                      title={isAr ? 'تاريخ الدفعة' : 'Payment Date'}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      textClassName="font-mono font-bold text-xs text-slate-900 dark:text-slate-100 text-left"
                     />
                   </div>
 

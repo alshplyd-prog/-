@@ -98,6 +98,78 @@ let lastUpstreamCheckAt = 0;
 let lastUpstreamSyncVersion: string | number | null = null;
 let upstreamConnected = false;
 let inFlightUpstreamSync: Promise<boolean> | null = null;
+let upstreamCooldownUntil = 0;
+let upstreamHealthyUntil = 0;
+let inFlightUpstreamProbe: Promise<boolean> | null = null;
+const UPSTREAM_FAILURE_COOLDOWN_MS = 120_000;
+const UPSTREAM_HEALTHY_CACHE_MS = 15_000;
+
+async function isUpstreamReachableFast(force = false): Promise<boolean> {
+  if (
+    isPgConfigured() ||
+    !UPSTREAM_SERVER_URL ||
+    process.env.DISABLE_UPSTREAM_SYNC === "true" ||
+    isRunningOnUpstreamHost()
+  ) {
+    return false;
+  }
+  const now = Date.now();
+  if (!force && now < upstreamCooldownUntil) {
+    return false;
+  }
+  if (!force && now < upstreamHealthyUntil) {
+    return true;
+  }
+  if (inFlightUpstreamProbe) {
+    return inFlightUpstreamProbe;
+  }
+  inFlightUpstreamProbe = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1800);
+    try {
+      const parsed = new URL(UPSTREAM_SERVER_URL);
+      const port = parsed.port ? Number(parsed.port) : (parsed.protocol === "https:" ? 443 : 80);
+      const tcpOk = await testTcpPort(parsed.hostname, port, 900);
+      if (!tcpOk) {
+        upstreamConnected = false;
+        upstreamHealthyUntil = 0;
+        upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+        return false;
+      }
+      const res = await fetch(`${UPSTREAM_SERVER_URL}/api/health`, {
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok || ct.includes("text/html")) {
+        upstreamConnected = false;
+        upstreamHealthyUntil = 0;
+        upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+        return false;
+      }
+      const json = await res.json().catch(() => null);
+      if (!json || typeof json !== "object") {
+        upstreamConnected = false;
+        upstreamHealthyUntil = 0;
+        upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+        return false;
+      }
+      upstreamConnected = true;
+      upstreamCooldownUntil = 0;
+      upstreamHealthyUntil = Date.now() + UPSTREAM_HEALTHY_CACHE_MS;
+      return true;
+    } catch {
+      upstreamConnected = false;
+      upstreamHealthyUntil = 0;
+      upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+      return false;
+    } finally {
+      clearTimeout(timer);
+      inFlightUpstreamProbe = null;
+    }
+  })();
+  return inFlightUpstreamProbe;
+}
 
 function buildCustomersFromContracts(contractsList: any[], existingCustomers: any[] = []): any[] {
   const existingByName = new Map<string, any>();
@@ -217,6 +289,9 @@ async function sendMutationToUpstream(item: { method: string; url: string; body?
 async function flushUpstreamOutbox(): Promise<number> {
   if (isPgConfigured() || !UPSTREAM_SERVER_URL || process.env.DISABLE_UPSTREAM_SYNC === "true" || isRunningOnUpstreamHost()) return 0;
   if (isFlushingUpstreamOutbox) return 0;
+  const outboxCheck = fileDb.get<any>(UPSTREAM_OUTBOX_KEY) || [];
+  if (!Array.isArray(outboxCheck) || outboxCheck.length === 0) return 0;
+  if (!(await isUpstreamReachableFast())) return 0;
   isFlushingUpstreamOutbox = true;
   let flushed = 0;
   try {
@@ -296,7 +371,10 @@ async function syncFromUpstreamServer(force = false): Promise<boolean> {
   const currentContracts = fileDb.get<any>("contracts") || [];
   const needsUrgentSeed = currentContracts.length <= 2;
 
-  if (!force && !needsUrgentSeed && Date.now() - lastUpstreamCheckAt < 10_000) {
+  if (!force && Date.now() < upstreamCooldownUntil) {
+    return false;
+  }
+  if (!force && !needsUrgentSeed && Date.now() - lastUpstreamCheckAt < 15_000) {
     return upstreamConnected;
   }
   if (inFlightUpstreamSync) {
@@ -306,9 +384,15 @@ async function syncFromUpstreamServer(force = false): Promise<boolean> {
   inFlightUpstreamSync = (async () => {
     try {
       lastUpstreamCheckAt = Date.now();
-      const verRes = await fetchJsonWithTimeout(`${UPSTREAM_SERVER_URL}/api/sync/version`, 8500);
+      const tcpOk = await isUpstreamReachableFast(force);
+      if (!tcpOk) {
+        upstreamConnected = false;
+        return false;
+      }
+      const verRes = await fetchJsonWithTimeout(`${UPSTREAM_SERVER_URL}/api/sync/version`, 5000);
       if (!verRes || verRes.syncVersion === undefined) {
         upstreamConnected = false;
+        upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
         return false;
       }
       upstreamConnected = true;
@@ -2033,9 +2117,18 @@ async function startServer() {
     }
 
     try {
+      const upstreamReady = await isUpstreamReachableFast();
+      if (!upstreamReady) {
+        return next();
+      }
+
       const pendingOutbox = fileDb.get<any>(UPSTREAM_OUTBOX_KEY) || [];
       if (Array.isArray(pendingOutbox) && pendingOutbox.length > 0) {
-        await flushUpstreamOutbox().catch(() => 0);
+        if ((req.method || "GET").toUpperCase() === "GET") {
+          void flushUpstreamOutbox().catch(() => 0);
+        } else {
+          await flushUpstreamOutbox().catch(() => 0);
+        }
       }
 
       const isHeavyRoute =
@@ -2044,7 +2137,7 @@ async function startServer() {
         req.path.startsWith("/api/sync/all") ||
         req.path.startsWith("/api/sync/verify-match") ||
         req.path.startsWith("/api/sync/beacon");
-      const timeoutMs = isHeavyRoute ? 28000 : 15000;
+      const timeoutMs = isHeavyRoute ? 14000 : 6500;
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -2082,6 +2175,7 @@ async function startServer() {
       const ct = (upRes.headers.get("content-type") || "").toLowerCase();
       if (ct.includes("text/html") || upRes.status >= 500) {
         upstreamConnected = false;
+        upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
         return next();
       }
 
@@ -2092,6 +2186,7 @@ async function startServer() {
       } catch {
         // Non-JSON response from upstream API: fallback to local handler
         upstreamConnected = false;
+        upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
         return next();
       }
 
@@ -2237,7 +2332,7 @@ async function startServer() {
         fileDb.setAll("rep_locations", parsedJson);
       }
 
-      // Reconcile upstream /api/reports/totals customer totals against live upstream sales/contracts
+      // Reconcile upstream /api/reports/totals customer totals cleanly without extra full-table /api/contracts pulls
       if (
         upRes.ok &&
         method === "GET" &&
@@ -2251,24 +2346,12 @@ async function startServer() {
         const custRem = Number(parsedJson.customers.totalRemaining) || 0;
         const contPaid = Number(parsedJson.contracts.totalPaidAmount) || 0;
         const contRem = Number(parsedJson.contracts.totalRemainingBalance) || 0;
-        const isStale =
-          parsedJson.customers.registeredCount === undefined ||
-          Math.abs(custPaid - contPaid) > 0.01 ||
-          Math.abs(custRem - contRem) > 0.01;
-        if (isStale) {
-          let uContracts = await fetchJsonWithTimeout(`${UPSTREAM_SERVER_URL}/api/contracts`, 10000);
-          if (!Array.isArray(uContracts) || uContracts.length === 0) {
-            uContracts = fileDb.get<any>("contracts") || [];
-          } else {
-            fileDb.setAll("contracts", uContracts);
-          }
-          const uniqueCustCount = Array.isArray(uContracts) && uContracts.length > 0
-            ? new Set(uContracts.map((c: any) => normalizeEntityName(c?.customerName)).filter(Boolean)).size
-            : Number(parsedJson.contracts.total || 0);
+        const custCount = Number(parsedJson.customers.total) || 0;
+        const contCount = Number(parsedJson.contracts.total) || 0;
+        if (Math.abs(custPaid - contPaid) > 0.01 || Math.abs(custRem - contRem) > 0.01 || custCount !== contCount) {
           parsedJson.customers = {
             ...parsedJson.customers,
-            registeredCount: parsedJson.customers.registeredCount ?? parsedJson.customers.total,
-            total: uniqueCustCount > 0 ? uniqueCustCount : Number(parsedJson.contracts.total || 0),
+            total: contCount > 0 ? contCount : custCount,
             totalPaid: contPaid,
             totalRemaining: contRem,
           };
@@ -2278,6 +2361,7 @@ async function startServer() {
       return res.status(upRes.status).json(parsedJson);
     } catch {
       upstreamConnected = false;
+      upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
       return next();
     }
   });
@@ -2325,8 +2409,8 @@ async function startServer() {
           new Promise<any[]>((resolve) => setTimeout(() => resolve([]), 2000)),
         ]);
         if (dRes && dRes[0]?.count) deletedCount = Number(dRes[0].count);
-      } else if (UPSTREAM_SERVER_URL && process.env.DISABLE_UPSTREAM_SYNC !== "true" && !isRunningOnUpstreamHost()) {
-        const upHealth = await fetchJsonWithTimeout(`${UPSTREAM_SERVER_URL}/api/health`, 5500);
+      } else if (await isUpstreamReachableFast()) {
+        const upHealth = await fetchJsonWithTimeout(`${UPSTREAM_SERVER_URL}/api/health`, 4000);
         if (upHealth && upHealth.status === "ok") {
           upstreamConnected = true;
           upstreamDbType = upHealth.database || "postgresql";
@@ -2338,6 +2422,7 @@ async function startServer() {
           void flushUpstreamOutbox().catch(() => 0);
         } else {
           upstreamConnected = false;
+          upstreamCooldownUntil = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
         }
       }
     } catch (e) {}
@@ -4391,28 +4476,40 @@ async function startServer() {
 
   app.get("/api/receipt/:id", async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id || '').trim();
+      if (!id) {
+        return res.status(400).json({ error: "Receipt ID is required" });
+      }
       let payment: any = null;
       let contract: any = null;
+      let pgQueried = false;
 
       if (isPgConfigured()) {
         try {
           const pRows = await executePg(`
             SELECT p.*, COALESCE(NULLIF(p.customer_name, ''), c.customer_name, s.customer_name, '') AS resolved_customer_name
             FROM payments p
-            LEFT JOIN contracts c ON p.contract_id = c.id
-            LEFT JOIN sales s ON p.contract_id = s.id
-            WHERE p.id = $1 OR TRIM(p.id) = TRIM($1)
+            LEFT JOIN contracts c ON TRIM(p.contract_id) = TRIM(c.id)
+            LEFT JOIN sales s ON TRIM(p.contract_id) = TRIM(s.id)
+            WHERE TRIM(p.id) = $1
+              AND ${pgActivePaymentsWhere('p')}
             LIMIT 1
           `, [id]);
+          pgQueried = true;
           if (pRows && pRows.length > 0) {
             payment = mapPaymentRow(pRows[0]);
           }
 
           if (payment?.contractId) {
-            let cRows = await executePg(`SELECT * FROM sales WHERE id = $1 LIMIT 1`, [payment.contractId]).catch(() => []);
+            let cRows = await executePg(
+              `SELECT * FROM sales WHERE TRIM(id) = $1 AND NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = sales.id) LIMIT 1`,
+              [String(payment.contractId).trim()]
+            ).catch(() => []);
             if (!cRows || cRows.length === 0) {
-              cRows = await executePg(`SELECT * FROM contracts WHERE id = $1 LIMIT 1`, [payment.contractId]).catch(() => []);
+              cRows = await executePg(
+                `SELECT * FROM contracts WHERE TRIM(id) = $1 AND NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = contracts.id) LIMIT 1`,
+                [String(payment.contractId).trim()]
+              ).catch(() => []);
             }
             if (cRows && cRows.length > 0) {
               contract = mapContractRow(cRows[0]);
@@ -4423,9 +4520,9 @@ async function startServer() {
         }
       }
 
-      if (!payment) {
+      if (!pgQueried && !payment) {
         const filePayments = fileDb.get<any>("payments") || [];
-        const found = filePayments.find((p: any) => p.id === id || String(p.id).trim() === String(id).trim());
+        const found = filePayments.find((p: any) => String(p.id || '').trim() === id);
         if (found) payment = mapPaymentRow(found);
       }
 
@@ -4506,34 +4603,52 @@ async function startServer() {
 
   app.get("/api/statement/:id", async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id || '').trim();
+      if (!id) {
+        return res.status(400).json({ error: "Statement ID is required" });
+      }
       let contract: any = null;
       let payments: any[] = [];
+      let pgQueried = false;
 
       if (isPgConfigured()) {
         try {
-          let cRows = await executePg(`SELECT * FROM sales WHERE id = $1 LIMIT 1`, [id]).catch(() => []);
+          let cRows = await executePg(
+            `SELECT * FROM sales WHERE TRIM(id) = $1 AND NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = sales.id) LIMIT 1`,
+            [id]
+          ).catch(() => []);
           if (!cRows || cRows.length === 0) {
-            cRows = await executePg(`SELECT * FROM contracts WHERE id = $1 LIMIT 1`, [id]).catch(() => []);
+            cRows = await executePg(
+              `SELECT * FROM contracts WHERE TRIM(id) = $1 AND NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = contracts.id) LIMIT 1`,
+              [id]
+            ).catch(() => []);
           }
           if (cRows && cRows.length > 0) {
             contract = mapContractRow(cRows[0]);
           } else {
-            let cRowsByName = await executePg(`SELECT * FROM sales WHERE customer_name = $1 LIMIT 1`, [id]).catch(() => []);
+            let cRowsByName = await executePg(
+              `SELECT * FROM sales WHERE TRIM(customer_name) = $1 AND NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = sales.id) LIMIT 1`,
+              [id]
+            ).catch(() => []);
             if (!cRowsByName || cRowsByName.length === 0) {
-              cRowsByName = await executePg(`SELECT * FROM contracts WHERE customer_name = $1 LIMIT 1`, [id]).catch(() => []);
+              cRowsByName = await executePg(
+                `SELECT * FROM contracts WHERE TRIM(customer_name) = $1 AND NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = contracts.id) LIMIT 1`,
+                [id]
+              ).catch(() => []);
             }
             if (cRowsByName && cRowsByName.length > 0) {
               contract = mapContractRow(cRowsByName[0]);
             }
           }
 
-          const targetContractId = contract?.id || id;
+          const strictContractId = contract?.id ? String(contract.id).trim() : id;
           const pRows = await executePg(`
-            SELECT * FROM payments 
-            WHERE contract_id = $1 OR contract_id = $2
-            ORDER BY payment_date ASC, created_at ASC
-          `, [id, targetContractId]);
+            SELECT p.* FROM payments p
+            WHERE TRIM(p.contract_id) = $1
+              AND ${pgActivePaymentsWhere('p')}
+            ORDER BY p.payment_date ASC, p.created_at ASC
+          `, [strictContractId]);
+          pgQueried = true;
           if (pRows && Array.isArray(pRows)) {
             payments = pRows.map(mapPaymentRow);
           }
@@ -4542,17 +4657,22 @@ async function startServer() {
         }
       }
 
-      if (!contract) {
-        const fileContracts = fileDb.get<any>("contracts") || [];
-        const foundC = fileContracts.find((c: any) => c.id === id || c.customerName === id);
-        if (foundC) contract = mapContractRow(foundC);
-      }
+      if (!pgQueried) {
+        if (!contract) {
+          const fileContracts = fileDb.get<any>("contracts") || [];
+          const foundC = fileContracts.find(
+            (c: any) => String(c.id || '').trim() === id || String(c.customerName || '').trim() === id
+          );
+          if (foundC) contract = mapContractRow(foundC);
+        }
 
-      if (payments.length === 0) {
         const filePayments = fileDb.get<any>("payments") || [];
-        const targetId = contract?.id || id;
+        const strictTargetId = contract?.id ? String(contract.id).trim() : id;
         payments = filePayments
-          .filter((p: any) => p.contractId === id || p.contractId === targetId || p.contract_id === id || p.contract_id === targetId)
+          .filter((p: any) => {
+            const pCid = String(p.contractId ?? p.contract_id ?? '').trim();
+            return pCid !== '' && pCid === strictTargetId;
+          })
           .map(mapPaymentRow);
       }
 
@@ -6938,18 +7058,7 @@ async function startServer() {
 
       bumpSyncVersion();
       const conflictListId = await resolvePushListId(saved.contractId, saved.customerName, (saved as any).listId, (saved as any).listName);
-      if (saved.status === 'resolved') {
-        const excessFmt = Number(saved.excessAmount || 0).toLocaleString('en-US');
-        const acceptedFmt = Number(saved.acceptedAmount || 0).toLocaleString('en-US');
-        broadcastPushNotification({
-          title: '🔔 إشعار تسوية تصفير الحساب',
-          body: `تمت تسوية وتصفير حساب الزبون "${saved.customerName}". الواصل يطابق سعر البيع (${acceptedFmt} د.ع). المبلغ الفائض في حوزة المندوب "${saved.repName || 'المندوب'}": ${excessFmt} د.ع`,
-          tag: `settle_${saved.id}`,
-          type: 'conflict',
-          listId: conflictListId,
-          targetRepName: saved.repName,
-        }).catch(() => {});
-      } else {
+      if (saved.status !== 'resolved') {
         broadcastPushNotification({
           title: 'تنبيه تعارض الدفعات',
           body: `دفعة معلقة للزبون "${saved.customerName}" تتجاوز المتبقي مضافة بواسطة المندوب ${saved.repName || 'المندوب'}`,
@@ -6992,23 +7101,6 @@ async function startServer() {
         console.warn("Postgres update payment_conflict warning:", err?.message || err);
       });
       bumpSyncVersion();
-
-      if (updates.status === 'resolved') {
-        const existing = (fileDb.get("payment_conflicts") || []).find((c: any) => c.id === id);
-        if (existing) {
-          const listId = await resolvePushListId(existing.contractId, existing.customerName, existing.listId, existing.listName);
-          const excessFmt = Number(existing.excessAmount || updates.excessAmount || 0).toLocaleString('en-US');
-          const acceptedFmt = Number(existing.acceptedAmount || updates.acceptedAmount || 0).toLocaleString('en-US');
-          broadcastPushNotification({
-            title: '🔔 إشعار تسوية تصفير الحساب',
-            body: `تمت تسوية وتصفير حساب الزبون "${existing.customerName}". الواصل يطابق سعر البيع (${acceptedFmt} د.ع). المبلغ الفائض في حوزة المندوب "${existing.repName || 'المندوب'}": ${excessFmt} د.ع`,
-            tag: `settle_${existing.id}`,
-            type: 'conflict',
-            listId,
-            targetRepName: existing.repName,
-          }).catch(() => {});
-        }
-      }
 
       res.json({ success: true });
     } catch (err: any) {
@@ -7606,7 +7698,7 @@ async function startServer() {
               WHERE ${pgActiveSalesWhere('s')}
             )
             SELECT 
-              COUNT(DISTINCT norm_cust_name)::int AS total_customers,
+              COUNT(*)::int AS total_customers,
               COALESCE(SUM(CASE WHEN net_price > 0 THEN LEAST(net_price, live_paid_sum) ELSE live_paid_sum END), 0)::float AS total_paid,
               COALESCE(SUM(GREATEST(0, net_price - live_paid_sum)), 0)::float AS total_remaining,
               (SELECT COUNT(*)::int FROM customers c WHERE NOT EXISTS (SELECT 1 FROM deleted_records dr WHERE dr.record_id = c.id AND (dr.table_name IN ('customers', 'unknown') OR dr.table_name IS NULL))) AS registered_customers_count
@@ -7614,7 +7706,7 @@ async function startServer() {
           `).catch(async () => {
             return executePg(`
               SELECT 
-                COUNT(DISTINCT ${pgNormName('customer_name')})::int AS total_customers,
+                COUNT(*)::int AS total_customers,
                 COALESCE(SUM(total_paid), 0)::float AS total_paid,
                 COALESCE(SUM(remaining_balance), 0)::float AS total_remaining
               FROM contracts
@@ -7717,9 +7809,7 @@ async function startServer() {
         const totalFundsBalance = Number(fundsStats.total_funds_balance || 0) !== 0 ? Number(fundsStats.total_funds_balance) : fdFunds.reduce((s: number, f: any) => s + (Number(f.balance ?? f.current_balance) || 0), 0);
         const totalRepsCount = Number(repsStats.total_reps || 0) > 0 ? Number(repsStats.total_reps) : fdReps.length;
         const totalEmployeesCount = Number(employeesStats.total_employees || 0) > 0 ? Number(employeesStats.total_employees) : fdEmployees.length;
-        const totalCustomersCount = pgTotalContracts > 0
-          ? Number(customersStats.total_customers || 0)
-          : new Set(fdContracts.map((c: any) => normalizeEntityName(c.customerName)).filter(Boolean)).size;
+        const totalCustomersCount = totalContracts;
 
         return res.json({
           success: true,
@@ -7803,15 +7893,15 @@ async function startServer() {
       const totalRemainingBalance = allContracts.reduce((sum: number, c: any) => sum + (Number(c.remainingBalance) || 0), 0);
       const totalAdvancePayment = allContracts.reduce((sum: number, c: any) => sum + (Number(c.advancePayment) || 0), 0);
 
-      const totalPaymentsAmount = allPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+      const totalPaymentsAmount = allPayments.reduce((sum: number, p: any) => sum + (Number(p.amountPaid ?? p.amount_paid ?? p.amount) || 0), 0);
       const todayPaymentsAmount = allPayments
-        .filter((p: any) => (p.paymentDate || '').startsWith(todayStr))
-        .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+        .filter((p: any) => (p.paymentDate || p.payment_date || '').startsWith(todayStr))
+        .reduce((sum: number, p: any) => sum + (Number(p.amountPaid ?? p.amount_paid ?? p.amount) || 0), 0);
       const monthPaymentsAmount = allPayments
-        .filter((p: any) => (p.paymentDate || '').startsWith(monthPrefix))
-        .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+        .filter((p: any) => (p.paymentDate || p.payment_date || '').startsWith(monthPrefix))
+        .reduce((sum: number, p: any) => sum + (Number(p.amountPaid ?? p.amount_paid ?? p.amount) || 0), 0);
 
-      const totalFundsBalance = allFunds.reduce((sum: number, f: any) => sum + (Number(f.currentBalance) || 0), 0);
+      const totalFundsBalance = allFunds.reduce((sum: number, f: any) => sum + (Number(f.balance ?? f.currentBalance ?? f.current_balance) || 0), 0);
       const totalInventoryQuantity = allInventory.reduce((sum: number, i: any) => sum + (Number(i.quantity) || 0), 0);
       const totalInventoryValue = allInventory.reduce((sum: number, i: any) => sum + ((Number(i.quantity) || 0) * (Number(i.purchasePrice) || 0)), 0);
 
@@ -7821,7 +7911,7 @@ async function startServer() {
         timestamp: new Date().toISOString(),
         contracts: {
           total: allContracts.length,
-          active: allContracts.filter((c: any) => c.status === 'active').length,
+          active: allContracts.filter((c: any) => c.status === 'active' || !c.status).length,
           completed: allContracts.filter((c: any) => c.status === 'completed').length,
           totalSalesAmount,
           totalPaidAmount,
@@ -7852,7 +7942,7 @@ async function startServer() {
           active: allReps.filter((r: any) => r.status === 'active').length,
         },
         customers: {
-          total: new Set(allContracts.map((c: any) => normalizeEntityName(c?.customerName)).filter(Boolean)).size,
+          total: allContracts.length,
           registeredCount: (fileDb.get("customers") || []).length,
           totalPaid: totalPaidAmount,
           totalRemaining: totalRemainingBalance,
@@ -9279,25 +9369,6 @@ async function startServer() {
              WHERE id = $7`,
             [status, resolvedBy, resolvedAt, resolutionNote, acceptedAmount, excessAmount, id]
           ).catch(() => {});
-          const existingConflict = (fileDb.get<any>("payment_conflicts") || []).find((c: any) => c.id === id);
-          if (existingConflict && status === 'resolved') {
-            const conflictListId = await resolvePushListId(
-              existingConflict.contractId,
-              existingConflict.customerName,
-              existingConflict.listId,
-              existingConflict.listName
-            );
-            const excessFmt = excessAmount.toLocaleString('en-US');
-            const acceptedFmt = acceptedAmount.toLocaleString('en-US');
-            broadcastPushNotification({
-              title: '🔔 إشعار تسوية تصفير الحساب',
-              body: `تمت تسوية وتصفير حساب الزبون "${existingConflict.customerName}". الواصل يطابق سعر البيع (${acceptedFmt} د.ع). المبلغ الفائض في حوزة المندوب "${existingConflict.repName || 'المندوب'}": ${excessFmt} د.ع`,
-              tag: `settle_${id}`,
-              type: 'conflict',
-              listId: conflictListId,
-              targetRepName: existingConflict.repName,
-            }).catch(() => {});
-          }
           return true;
         }
 
@@ -9712,8 +9783,8 @@ async function startServer() {
         console.warn("[Sync/All] PostgreSQL returned 0 contracts & 0 payments while FileDB has data; serving FileDB fallback.");
       }
 
-      if (!isPgConfigured()) {
-        await syncFromUpstreamServer(false).catch(() => {});
+      if (!isPgConfigured() && Date.now() >= upstreamCooldownUntil) {
+        void syncFromUpstreamServer(false).catch(() => {});
       }
 
       // Fallback
@@ -10461,28 +10532,40 @@ async function startServer() {
 
       // Query total active count on the server to detect if other reps added or removed records
       const clientCustomerCount = payload.customerCount != null ? Number(payload.customerCount) : null;
-      let serverContractCount = Math.max(foundContractSet.size, fileDbContracts.size);
-      let serverCustomerCount = 0;
-      let serverPaymentCount = Math.max(foundPaymentSet.size, fileDbPayments.size);
-      try {
-        const [cCountRes, pCountRes] = await Promise.all([
-          executePg(`
-            SELECT
-              COUNT(*)::int AS count,
-              COUNT(DISTINCT ${pgNormName('customer_name')})::int AS customer_count
-            FROM sales
-            WHERE ${pgActiveSalesWhere('sales')}
-          `).catch(() => []),
-          executePg(`
-            SELECT COUNT(*)::int as count
-            FROM payments p
-            WHERE ${pgActivePaymentsWhere('p')}
-          `).catch(() => []),
-        ]);
-        if (cCountRes?.[0]?.count !== undefined) serverContractCount = Number(cCountRes[0].count);
-        if (cCountRes?.[0]?.customer_count !== undefined) serverCustomerCount = Number(cCountRes[0].customer_count);
-        if (pCountRes?.[0]?.count !== undefined) serverPaymentCount = Number(pCountRes[0].count);
-      } catch (cntErr) {}
+      const rawFileDbContracts = (fileDb.get<any>("contracts") || []).filter(
+        (c: any) => c && c.id && !deletedSet.has(String(c.id)) && !c.deleted && !c.isDeleted && c.status !== "deleted"
+      );
+      const rawFileDbPayments = (fileDb.get<any>("payments") || []).filter(
+        (p: any) => p && p.id && !deletedSet.has(String(p.id)) && !p.deleted && !p.isDeleted
+      );
+      let serverContractCount = Math.max(foundContractSet.size, rawFileDbContracts.length);
+      let serverCustomerCount = new Set(
+        rawFileDbContracts
+          .map((c: any) => normalizeEntityName(c.customerName || c.customer_name || ""))
+          .filter(Boolean)
+      ).size;
+      let serverPaymentCount = Math.max(foundPaymentSet.size, rawFileDbPayments.length);
+      if (isPgConfigured()) {
+        try {
+          const [cCountRes, pCountRes] = await Promise.all([
+            executePg(`
+              SELECT
+                COUNT(*)::int AS count,
+                COUNT(DISTINCT ${pgNormName('customer_name')})::int AS customer_count
+              FROM sales
+              WHERE ${pgActiveSalesWhere('sales')}
+            `).catch(() => []),
+            executePg(`
+              SELECT COUNT(*)::int as count
+              FROM payments p
+              WHERE ${pgActivePaymentsWhere('p')}
+            `).catch(() => []),
+          ]);
+          if (cCountRes?.[0]?.count !== undefined) serverContractCount = Number(cCountRes[0].count);
+          if (cCountRes?.[0]?.customer_count !== undefined) serverCustomerCount = Number(cCountRes[0].customer_count);
+          if (pCountRes?.[0]?.count !== undefined) serverPaymentCount = Number(pCountRes[0].count);
+        } catch (cntErr) {}
+      }
 
       const hasNewServerData =
         serverContractCount !== clientContractIds.length ||
@@ -10527,8 +10610,8 @@ async function startServer() {
             globalSyncVersion = v;
           }
         }
-      } else {
-        await syncFromUpstreamServer(false).catch(() => {});
+      } else if (Date.now() >= upstreamCooldownUntil) {
+        void syncFromUpstreamServer(false).catch(() => {});
       }
     } catch (e) {}
     res.json({
@@ -10987,6 +11070,7 @@ async function startServer() {
   const listenHost = process.env.ELECTRON_EMBEDDED === "1" ? "127.0.0.1" : "0.0.0.0";
   const server = app.listen(PORT, listenHost, () => {
     console.log(`Server running on http://${listenHost}:${PORT}`);
+    void isUpstreamReachableFast().catch(() => false);
   });
 
   server.on("error", (err: any) => {
