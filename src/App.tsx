@@ -140,6 +140,7 @@ import {
   signInAnonymously,
   signOut,
   addPaymentToFirestore,
+  recordPaymentInDatabase,
   subscribeToPaymentConflicts,
   recordPaymentConflictInFirestore,
   resolvePaymentConflictInFirestore,
@@ -3093,6 +3094,40 @@ export default function App() {
     );
   };
 
+  const handleImportExistingPaymentsRows = async ({ rows, listId }: { rows: any[]; listId: string }) => {
+    if (!isAdmin) {
+      showToast(isAr ? 'عذراً، استيراد الملفات مخصص للمدير فقط' : 'Import is restricted to Admin only');
+      return;
+    }
+    if (!rows || rows.length === 0) return;
+
+    let successCount = 0;
+    const todayDate = getLocalDateString();
+    const repName = effectiveRep?.name || currentRep?.name || 'المدير';
+
+    for (const row of rows) {
+      if (row.contractId && row.paidAmount > 0) {
+        await recordPaymentInDatabase({
+          contractId: row.contractId,
+          customerName: row.customerName,
+          amountPaid: row.paidAmount,
+          amount: row.paidAmount,
+          paymentDate: todayDate,
+          repName,
+          note: 'استيراد تسديدات (الواصل) جماعي للقائمة',
+        });
+        successCount++;
+      }
+    }
+
+    await forceRefreshAllDataFromPostgres();
+    showToast(
+      isAr
+        ? `تم استيراد وتسجيل ${successCount} تسديد بنجاح للزبائن الموجودين في القائمة!`
+        : `Successfully imported and recorded ${successCount} payments for existing customers!`
+    );
+  };
+
   // Representative Management Handlers
   const handleAddRep = async (repData: Omit<SalesRepresentative, 'id'>) => {
     try {
@@ -5304,9 +5339,11 @@ export default function App() {
           onClose={() => setIsImportExcelModalOpen(false)}
           lang={lang}
           customerLists={customerLists}
+          contracts={contracts}
           defaultListId={selectedListId !== 'all' ? selectedListId : customerLists[0]?.id}
           currentRep={effectiveRep}
           onConfirmImport={handleImportExcelRows}
+          onConfirmExistingPaymentsImport={handleImportExistingPaymentsRows}
         />
       )}
 

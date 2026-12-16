@@ -401,3 +401,60 @@ export async function downloadImportTemplate(format: 'xlsx' | 'csv'): Promise<vo
     } catch {}
   }, 1500);
 }
+
+export interface ExistingPaymentImportRow {
+  rowNumber: number;
+  contractId: string;
+  customerName: string;
+  itemName: string;
+  currentBalance: number;
+  paidAmount: number;
+  newBalance: number;
+  isValid: boolean;
+}
+
+export function mapRawRowsToExistingPaymentsPreview(
+  rawRows: string[][],
+  skipFirstRow: boolean,
+  existingContracts: any[]
+): ExistingPaymentImportRow[] {
+  const startIndex = skipFirstRow ? 1 : 0;
+  let contractIdx = 0;
+  const result: ExistingPaymentImportRow[] = [];
+
+  for (let i = startIndex; i < rawRows.length; i++) {
+    const row = rawRows[i] || [];
+    if (contractIdx >= existingContracts.length) break;
+
+    // Find first non-zero number in row cells (or check common payment column index 5 or 0)
+    let paidAmount = 0;
+    for (const cell of row) {
+      const num = parseNumberCell(cell);
+      if (num > 0) {
+        paidAmount = num;
+        break;
+      }
+    }
+
+    if (paidAmount <= 0) continue;
+
+    const contract = existingContracts[contractIdx];
+    const currentBalance = Number(contract.remainingBalance ?? contract.remaining_balance) || 0;
+    const newBalance = Math.max(0, currentBalance - paidAmount);
+
+    result.push({
+      rowNumber: i + 1,
+      contractId: contract.id,
+      customerName: contract.customerName || contract.customer_name || '',
+      itemName: contract.itemName || contract.item_name || '',
+      currentBalance,
+      paidAmount,
+      newBalance,
+      isValid: true,
+    });
+
+    contractIdx++;
+  }
+
+  return result;
+}
